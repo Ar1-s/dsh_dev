@@ -152,6 +152,9 @@ async function listToken(token = TOKEN, path = '/api/admin/plugins') {
 let auditDir
 
 beforeEach(async () => {
+  // The suite must not inherit a token exported by the caller (the sandbox
+  // verify command passes one to the smoke container).
+  delete process.env.DSH_PLUGIN_ADMIN_TOKEN
   auditDir = await mkdtemp(join(tmpdir(), 'plugin-admin-audit-'))
   process.env.DSH_PLUGIN_ADMIN_AUDIT_LOG = join(auditDir, 'audit.jsonl')
 })

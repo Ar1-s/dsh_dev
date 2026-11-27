@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { readdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const COMPOSE_FILE = resolve(HERE, 'compose.yml')
+const REPO = resolve(HERE, '..', '..')
 const PORT = process.env.SANDBOX_PORT ?? '38080'
 
 function fail(message) {
@@ -65,6 +66,29 @@ function printUrl(url) {
   console.log('')
 }
 
+function runOfflineTests() {
+  const suites = [
+    resolve(HERE, 'test'),
+    resolve(REPO, 'plugins', 'dsh-plugin-admin', 'test'),
+  ]
+  const files = suites.flatMap((suite) =>
+    readdirSync(suite)
+      .filter((name) => name.endsWith('.test.mjs'))
+      .sort()
+      .map((name) => resolve(suite, name)),
+  )
+  if (files.length === 0) fail('no offline test files were found')
+  console.log(`running ${files.length} offline test files`)
+  const result = spawnSync(process.execPath, ['--test', ...files], {
+    cwd: REPO,
+    encoding: 'utf8',
+    env: process.env,
+    stdio: 'inherit',
+  })
+  if (result.error) fail(result.error.message)
+  if (result.status !== 0) fail(`offline test suite failed with exit code ${result.status ?? 'unknown'}`)
+}
+
 function up() {
   compose(['up', '-d', '--build', '--wait'])
   printUrl(loginUrlFromLogs())
@@ -116,7 +140,7 @@ Commands:
   up        Build the image, start the isolated sandbox, wait for health, and print the login URL
   smoke     Start the sandbox and run the Chromium smoke test
   lifecycle Run the T4 seed-lifecycle check: restart, seed refresh, new bundle, stale patch
-  verify    Destroy, start from clean state, run smoke, collect logs, run lifecycle, destroy
+  verify    Run the offline suites, destroy, start clean, run smoke, collect, run lifecycle, destroy
   down      Remove the sandbox containers, network, and test volume
   logs      Print the last 200 DSH log lines (--follow to stream)
   status    Show the sandbox compose status
@@ -143,6 +167,7 @@ switch (command) {
     lifecycle()
     break
   case 'verify':
+    runOfflineTests()
     down()
     up()
     smoke()

@@ -88,3 +88,11 @@ test('the sandbox CLI exposes the lifecycle command', async () => {
   assert.match(cli, /seed lifecycle check failed with exit code/)
   assert.doesNotMatch(cli, /process\.exitCode = result\.status/)
 })
+
+test('the verify command runs the offline suites before the clean-room checks', async () => {
+  const cli = await read('sandbox.mjs')
+  assert.match(cli, /case 'verify':\n    runOfflineTests\(\)\n    down\(\)/)
+  assert.match(cli, /\['--test', \.\.\.files\]/)
+  assert.match(cli, /offline test suite failed with exit code/)
+  assert.match(cli, /dsh-plugin-admin/)
+})

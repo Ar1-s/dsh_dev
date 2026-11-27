@@ -232,10 +232,10 @@ node deploy/sandbox/sandbox.mjs smoke
 # image, stale patch entry. Destroys the volume and starts from the base image.
 node deploy/sandbox/sandbox.mjs lifecycle
 
-# Full clean-room check: destroy, build/start, smoke, collect logs, run the
-# lifecycle check, destroy. On failure it stops at the failing step and leaves
-# the resources in place, with the failure screenshot and logs, so the failure
-# can be diagnosed.
+# Full clean-room check: run the offline suites, destroy, build/start, smoke,
+# collect logs, run the lifecycle check, destroy. On failure it stops at the
+# failing step and leaves the resources in place, with the failure screenshot
+# and logs, so the failure can be diagnosed.
 node deploy/sandbox/sandbox.mjs verify
 
 # Inspect
@@ -380,8 +380,9 @@ image contract:
   it does not take a `BUILD_REVISION` argument. Rebuilding the image with new
   fixture bytes changes the fingerprint and refreshes the volume.
 - `npm install -g --allow-scripts=...` bulk-approves the four native helper
-  packages. The smoke starts DSH and exercises plugin rows, but does not yet
-  smoke-test terminal/subprocess/PTY behavior; that is T6 work.
+  packages. The smoke starts DSH and exercises plugin rows, but does not
+  smoke-test terminal/subprocess/PTY behavior; that gap is recorded in
+  `docs/acceptance/plugin-admin-t6.md` §7.
 - The base image is a moving tag by default; the digest used for the local run
   is recorded above. A production build should pin it in a versions lock.
 - `Dockerfile.upgrade` and the `sandbox-extra` fixture exist only to test the
@@ -423,8 +424,9 @@ image contract:
 - **T5 does not open a chat session.** The sandbox profile has no workspace and
   no model credentials ("选择工作区" blocks session creation), so "session
   survives" is represented by no page reload, unchanged browser storage, and a
-  working shell. A session-level check needs a provisioned workspace and is T6
-  work.
+  working shell. A session-level check needs a provisioned workspace and model
+  credentials; it is not covered by this sandbox (see
+  `docs/acceptance/plugin-admin-t6.md` §7).
 - **The sandbox profile has HMR, so the T5 browser path takes `applied`.** The
   `restart-required` branch is untriggered here; the offline
   `plugins/dsh-plugin-admin/test/api.test.mjs` exercises `no-hmr`, and the
@@ -463,3 +465,5 @@ image contract:
 | T5: the native plugin page and the API agree on the same row | smoke step 9 (when `DSH_PLUGIN_ADMIN_TOKEN` is configured) |
 | T5: no production host is accessed | only the local compose project, loopback port, and test volume are used |
 | Docs cover prerequisites, start/stop commands, known limits | this README |
+| T6 acceptance evidence for T2-T5, token, and audit | `docs/acceptance/plugin-admin-t6.md` |
+| Production integration, verification, and rollback steps | `docs/runbooks/plugin-admin-production.md` |
