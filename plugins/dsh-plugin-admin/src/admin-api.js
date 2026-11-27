@@ -1,8 +1,11 @@
-/** Read-only plugin admin API: token policy and the exact Fetch route handler. */
+/** Plugin admin API: token policy and the exact Fetch route handlers. */
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 
+import { actorFingerprint, toggleRecord } from './audit.js'
+
 export const ADMIN_PATH = '/api/admin/plugins'
+export const TOGGLE_PATH = `${ADMIN_PATH}/toggle`
 const ADMIN_TOKEN_ENV = 'DSH_PLUGIN_ADMIN_TOKEN'
 const MIN_TOKEN_LENGTH = 32
 
@@ -20,6 +23,15 @@ function json(status, body) {
 
 function failure(status, code, message) {
   return json(status, { ok: false, error: { code, message } })
+}
+
+function unknownEntryFailure(entryId) {
+  return failure(404, 'unknown-entry', `no plugin row is registered for entryId "${entryId}"`)
+}
+
+/** A read-only row keeps the native reason: management-required or unaddressable. */
+function readOnlyFailure(entryId, reason) {
+  return failure(409, reason, `plugin row "${entryId}" is read-only (${reason})`)
 }
 
 /** Read the configured token, or undefined when it is absent or too short. */
@@ -146,21 +158,70 @@ function filterPlugins(rows, { bundle, enabled, q } = {}) {
   )
 }
 
-export function createAdminFetchHandler({ pluginManager, env }) {
-  return async function fetchPluginAdmin(request) {
-    const token = readAdminToken(env)
-    if (token === undefined) {
-      return failure(
+/** Enforce the token policy; returns the token only when the request may proceed. */
+function authorize(request, env) {
+  const token = readAdminToken(env)
+  if (token === undefined) {
+    return {
+      ok: false,
+      response: failure(
         503,
         'admin-token-unconfigured',
         `set ${ADMIN_TOKEN_ENV} to at least ${MIN_TOKEN_LENGTH} characters to enable the admin API`,
-      )
+      ),
     }
+  }
 
-    const supplied = request.headers.get('x-admin-token')?.trim()
-    if (!tokenMatches(token, supplied)) {
-      return failure(401, 'admin-token-invalid', 'a valid X-Admin-Token header is required')
+  const supplied = request.headers.get('x-admin-token')?.trim()
+  if (!tokenMatches(token, supplied)) {
+    return {
+      ok: false,
+      response: failure(401, 'admin-token-invalid', 'a valid X-Admin-Token header is required'),
     }
+  }
+
+  return { ok: true, token }
+}
+
+/** Parse the toggle body; unknown extra fields are ignored for forward compatibility. */
+function parseToggleBody(text) {
+  let value
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return { ok: false, message: 'the request body must be a JSON object' }
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, message: 'the request body must be a JSON object' }
+  }
+
+  const { entryId, enabled } = value
+  if (typeof entryId !== 'string' || entryId.trim() === '') {
+    return { ok: false, message: 'entryId must be a non-empty string' }
+  }
+  if (typeof enabled !== 'boolean') {
+    return { ok: false, message: 'enabled must be a boolean' }
+  }
+
+  return { ok: true, entryId, enabled }
+}
+
+/** Append one audit record; a failed write must not change the HTTP outcome. */
+async function auditToggle(audit, record) {
+  try {
+    await audit.append(record)
+  } catch (error) {
+    console.error(
+      'plugin-admin: audit write failed:',
+      error instanceof Error ? error.message : String(error),
+    )
+  }
+}
+
+export function createAdminFetchHandler({ pluginManager, env, audit }) {
+  async function fetchPluginAdminList(request) {
+    const auth = authorize(request, env)
+    if (!auth.ok) return auth.response
 
     const parsed = parseFilters(new URL(request.url).searchParams)
     if (!parsed.ok) return failure(400, 'invalid-query', parsed.message)
@@ -176,4 +237,73 @@ export function createAdminFetchHandler({ pluginManager, env }) {
       return failure(500, 'admin-api-failure', 'the plugin inventory could not be read')
     }
   }
+
+  async function fetchPluginAdminToggle(request) {
+    const auth = authorize(request, env)
+    if (!auth.ok) return auth.response
+
+    let text
+    try {
+      text = await request.text()
+    } catch {
+      text = ''
+    }
+    const parsed = parseToggleBody(text)
+    if (!parsed.ok) return failure(400, 'invalid-body', parsed.message)
+
+    let rows
+    try {
+      rows = await pluginManager.listPlugins()
+    } catch {
+      return failure(500, 'admin-api-failure', 'the plugin inventory could not be read')
+    }
+
+    const row = (rows ?? []).find((candidate) => candidate?.entryId === parsed.entryId)
+    if (row === undefined) return unknownEntryFailure(parsed.entryId)
+    if (typeof row.readOnlyReason === 'string') {
+      return readOnlyFailure(parsed.entryId, row.readOnlyReason)
+    }
+
+    let result
+    try {
+      result = await pluginManager.setPluginEnabled(parsed.entryId, parsed.enabled)
+    } catch {
+      return failure(500, 'admin-toggle-failure', 'the plugin row could not be updated')
+    }
+
+    // setPluginEnabled resolves failures instead of throwing; re-map only the two
+    // cases that have an HTTP status of their own, and pass everything else through.
+    const nativeCode = result?.error?.code
+    if (nativeCode === 'unknown-plugin') return unknownEntryFailure(parsed.entryId)
+    if (nativeCode === 'management-required' || nativeCode === 'unaddressable') {
+      return readOnlyFailure(parsed.entryId, nativeCode)
+    }
+
+    const outcome = {
+      entryId: parsed.entryId,
+      from: row.enabled === true,
+      to: parsed.enabled,
+      changed: result?.changed === true,
+      application: result?.application,
+      restartReason:
+        typeof result?.restartReason === 'string' ? result.restartReason : undefined,
+    }
+
+    await auditToggle(
+      audit,
+      toggleRecord({ ...outcome, route: TOGGLE_PATH, actor: actorFingerprint(auth.token) }),
+    )
+
+    return json(200, {
+      ok: true,
+      entryId: outcome.entryId,
+      enabled: outcome.to,
+      changed: outcome.changed,
+      application: outcome.application,
+      ...(outcome.restartReason === undefined ? {} : { restartReason: outcome.restartReason }),
+      ...(result?.error === undefined ? {} : { error: result.error }),
+    })
+  }
+
+  return { list: fetchPluginAdminList, toggle: fetchPluginAdminToggle }
 }

@@ -2,7 +2,7 @@
   "name": "@local/dsh-plugin-admin",
   "version": "0.1.0",
   "private": true,
-  "description": "Read-only admin API for the plugin rows installed in a DSH profile.",
+  "description": "Single-row plugin admin API with an append-only audit trail.",
   "type": "module",
   "main": "index.js",
   "exports": {

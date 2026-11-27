@@ -42,6 +42,27 @@ test('the sandbox build context is the repo root so plugins/ is available', asyn
   assert.match(compose, /dockerfile: deploy\/sandbox\/Dockerfile/)
 })
 
+test('the admin plugin exposes a buffered POST toggle route', async () => {
+  const index = await readFile(join(PLUGIN_DIR, 'index.js'), 'utf8')
+  assert.equal(index.split('ctx.connection.fetch.register').length - 1, 2, 'the plugin registers two routes')
+  assert.ok(index.includes('TOGGLE_PATH'), 'the toggle route is registered under TOGGLE_PATH')
+  assert.match(index, /methods: \['POST'\]/)
+  assert.match(index, /requestBody: 'buffered'/)
+  assert.ok(index.includes("from './src/audit.js'"), 'the plugin wires the audit log')
+
+  const api = await readFile(join(PLUGIN_DIR, 'src', 'admin-api.js'), 'utf8')
+  assert.ok(api.includes("/toggle"), 'the toggle path is derived from the admin path')
+  assert.ok(api.includes('setPluginEnabled'), 'toggles go through the native row operation')
+  assert.ok(
+    !/setBundleEnabled|installBundle|removeBundle/.test(api),
+    'the admin API must never call bundle-level or install operations',
+  )
+
+  const audit = await readFile(join(PLUGIN_DIR, 'src', 'audit.js'), 'utf8')
+  assert.ok(audit.includes('plugin-admin-audit.jsonl'), 'the audit log has a default file name')
+  assert.ok(audit.includes('DSH_PLUGIN_ADMIN_AUDIT_LOG'), 'the audit log path is configurable')
+})
+
 test('compose forwards the admin token to DSH and to the smoke', async () => {
   const compose = await readFile(join(SANDBOX, 'compose.yml'), 'utf8')
   const occurrences = compose.match(/DSH_PLUGIN_ADMIN_TOKEN: \$\{DSH_PLUGIN_ADMIN_TOKEN:-\}/g) ?? []

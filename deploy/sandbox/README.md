@@ -1,13 +1,13 @@
-# T2 local multi-plugin sandbox
+# Local multi-plugin sandbox (T1-T3)
 
 This directory is the repeatable local Docker sandbox for the **plugin
 management API** work (issue #15). T1 built the acceptance base: a fixed DSH
-image with one profile and three independent leaf plugin rows. T2 adds the
-first management surface: `@local/dsh-plugin-admin`, a host-only plugin that
-serves a **read-only** `GET /api/admin/plugins` behind the DSH owner login and
-an independent admin token. T2 does not add a write endpoint yet; toggling from
-the API is T3 (#18). The native **Plugins** page remains the manual control
-surface.
+image with one profile and three independent leaf plugin rows. T2 added the
+read surface: `@local/dsh-plugin-admin`, a host-only plugin that serves
+`GET /api/admin/plugins` behind the DSH owner login and an independent admin
+token. T3 (issue #18) adds single-row enable/disable through
+`POST /api/admin/plugins/toggle` and an append-only JSONL audit trail. The
+native **Plugins** page remains the manual control surface.
 
 ## What is in the box
 
@@ -36,7 +36,7 @@ The image fixes:
 - `node:24-bookworm-slim` by default (`NODE_IMAGE` can override the base);
   the digest used for the local run is recorded below. The tag itself floats.
 
-## Admin API (T2)
+## Admin API (T3)
 
 The plugin reads its token from `DSH_PLUGIN_ADMIN_TOKEN`. The token must be at
 least 32 characters. Compose passes the host variable through to both DSH and
@@ -48,12 +48,19 @@ export DSH_PLUGIN_ADMIN_TOKEN="$(openssl rand -hex 24)"
 node deploy/sandbox/sandbox.mjs up
 ```
 
-With no token (the default `up` path) DSH still starts normally and the
-endpoint answers **503** with `error.code = "admin-token-unconfigured"`. A
+With no token (the default `up` path) DSH still starts normally and both
+endpoints answer **503** with `error.code = "admin-token-unconfigured"`. A
 later `up`/`smoke` with the variable set recreates the container with it.
 
-`GET /api/admin/plugins` requires the normal DSH owner session (the login URL
-cookie) **and** `X-Admin-Token`. Status codes:
+Both routes require the normal DSH owner session (the login URL cookie) **and**
+`X-Admin-Token`:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/admin/plugins` | List rows with `entryId`, `patchId`, `bundle`, `moduleName`, `name`, `enabled`, `readOnlyReason`. |
+| `POST` | `/api/admin/plugins/toggle` | Enable or disable one row: `{"entryId":"include:sandbox-ui","enabled":false}`. |
+
+Status codes:
 
 | Condition | Status | `error.code` |
 | --- | --- | --- |
@@ -62,7 +69,11 @@ cookie) **and** `X-Admin-Token`. Status codes:
 | Token missing or shorter than 32 characters | 503 | `admin-token-unconfigured` |
 | Unknown query parameter | — | ignored |
 | Repeated or non-boolean filter, or an empty `bundle` | 400 | `invalid-query` |
-| Success | 200 | — |
+| Toggle body not a JSON object, or missing/ill-typed `entryId` or `enabled` | 400 | `invalid-body` |
+| Toggle `entryId` is not listed (or the native result says `unknown-plugin`) | 404 | `unknown-entry` |
+| Row is read-only (or the native result says so) | 409 | the native reason: `management-required` or `unaddressable` |
+| List success | 200 | — |
+| Accepted toggle, including an idempotent repeat and a native failed result | 200 | — |
 
 The success body is `{ ok: true, protocol: 1, plugins: [...] }`; every row has
 exactly `entryId`, `patchId`, `bundle`, `moduleName`, `name`, `enabled`, and
@@ -82,11 +93,38 @@ Optional filters combine with AND:
 - `q=<text>` — case-insensitive substring of `name` or `moduleName`; an empty
   `q` is ignored.
 
+### Single-row toggle
+
+`POST /api/admin/plugins/toggle` calls
+`pluginManager.setPluginEnabled(entryId, enabled)` for exactly one row. A
+successful response is `{ ok: true, entryId, enabled, changed, application }`,
+plus `restartReason` when `application` is `restart-required`, plus the native
+`error` when the native result failed (still HTTP 200, pass-through). Sibling
+rows keep their own state even when they share a bundle; the endpoint never
+calls `setBundleEnabled`, `installBundle`, or `removeBundle`, and it cannot
+install or delete packages. An identical repeat returns `changed: false`.
+
+Status codes, error bodies, and idempotency are documented once in
+`plugins/dsh-plugin-admin/README.md`; this file only records what the sandbox
+adds.
+
+### Audit trail
+
+Every accepted toggle appends one JSONL line to
+`plugin-admin-audit.jsonl` in `$DSH_HOME` (override with
+`DSH_PLUGIN_ADMIN_AUDIT_LOG`). In the sandbox that is
+`/data/dsh-home/plugin-admin-audit.jsonl`, readable from the smoke container's
+read-only `/dsh-home` mount. The record schema and token-handling rules live in
+the plugin README; the sandbox adds only this path.
+
 The token is never returned and never written to DSH logs or the audit/error
 paths. `deploy/sandbox/smoke` exercises the unauthenticated 401, missing/wrong
 token 401, success 200 with all three fixture rows and their exact fields,
-deterministic ordering, every filter, and the 400 case. It also asserts the
-token string does not appear in the response or the DSH log.
+deterministic ordering, every filter, the 400 case, the full toggle matrix
+(disable the middle row, idempotent repeat, re-enable, 400/404/401 rejections,
+sibling isolation), and the audit records those accepted toggles produce. It
+also asserts the token string does not appear in any response, the audit file,
+or the DSH log.
 
 ## Prerequisites
 
@@ -194,8 +232,15 @@ the shared `dsh.log`, and drives Chromium with `puppeteer-core`:
    attached): unauthenticated 401; unconfigured 503 (when no token is passed);
    missing and wrong token 401; 200 with `protocol: 1`, the three fixture rows,
    exact field sets, `entryId` ordering, bundle/enabled/q filters, and the
-   malformed-query 400. It also returns only read-only data and never echoes
-   the token.
+   malformed-query 400. No response echoes the token.
+7. Single-row toggle through the API: the middle of the three fixture rows is
+   disabled (`200`, `changed: true`, `application: "applied"` because the web
+   profile has HMR), the other two rows stay enabled, an identical repeat
+   returns `changed: false`, and re-enabling restores all three. Rejections
+   (missing `enabled`, unknown `entryId`, wrong and missing token) are checked.
+   The smoke then reads `/dsh-home/plugin-admin-audit.jsonl` and asserts one
+   complete, ordered record per accepted toggle (including
+   `restartReason: null`), with no token anywhere in the file or the DSH log.
 
 Failures print the current DOM snapshot (cards, rows, dialogs) and the browser
 console, and write `sandbox-failure.png`. Successful runs write
@@ -221,7 +266,7 @@ The DSH container is read-only apart from `/tmp` and the named volume. It
 drops all capabilities except the five needed to initialize the volume and
 drop privileges (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`),
 and runs DSH as uid/gid 1000. Only a loopback host port is published; there is
-no Caddy, TLS, or public ingress in T2.
+no Caddy, TLS, or public ingress in T1-T3.
 
 The entrypoint seeds `/data/dsh-home` from the image profile once. On a later
 image with a different seed fingerprint, it backs up the old profile, copies
@@ -248,7 +293,7 @@ diagnosis, and the operator runs `down` when finished.
 
 ## Deviations from the production spec (§5)
 
-This is a local T2 sandbox, not the production deployment. The differences
+This is a local T1-T3 sandbox, not the production deployment. The differences
 are deliberate and documented here so they are not mistaken for the final
 image contract:
 
@@ -266,17 +311,22 @@ image contract:
 
 ## Known limitations
 
-- **DSH is pinned to 0.2.2-rc.5.** This is deliberate for T2 reproducibility.
-- **The admin API is read-only.** T2 exposes `GET /api/admin/plugins` only; the
-  toggle endpoint, client HMR sync, production Dockerfile, and Caddy/TLS arrive
-  in T3-T6. The sandbox still exposes only a loopback port.
-- **Reads are authenticated but not audited in T2.** The append-only audit
-  trail for accepted toggles is T3 (#18); this plugin writes no audit records.
+- **DSH is pinned to 0.2.2-rc.5.** This is deliberate for reproducibility.
+- **The admin API is row-level only.** List and single-row toggle exist;
+  bundle-level operations, install/remove, and runtime install stay out of scope
+  for v1. Seed lifecycle (T4, #19), client HMR sync (T5, #20), the production
+  Dockerfile, and Caddy/TLS are later tickets. The sandbox still exposes only a
+  loopback port.
+- **Toggles are audited, reads are not.** Only accepted toggles append to the
+  JSONL audit file; list calls and rejected requests are not recorded.
+- **The audit log is a host file, not the DSH log.** It lives in `$DSH_HOME`
+  (or `DSH_PLUGIN_ADMIN_AUDIT_LOG`) and survives container restarts on the
+  named volume; the smoke reads it through the read-only mount.
 - **Onboarding is manual for humans.** The smoke dismisses the preview and
   get-started dialogs; a human must do the same on first visit.
 - **The seed refresh is sandbox-sized.** It keeps the patch layer and three
   backups, but it does not attempt the full production seed contract.
-- **pnpm/corepack remain in the runtime image.** T2 favors a simple, working
+- **pnpm/corepack remain in the runtime image.** The sandbox favors a simple, working
   image over the production runtime-install constraint. The production image
   is specified in `docs/specs/v1-intranet-server.md` §5.
 - **Chromium smoke image is large** and the first build downloads Debian
@@ -289,7 +339,7 @@ image contract:
 
 ## Acceptance checklist
 
-| T1/T2 acceptance criterion | Where satisfied |
+| T1-T3 acceptance criterion | Where satisfied |
 | --- | --- |
 | One command builds and starts from a clean state | `sandbox.mjs up` / `verify` |
 | One command destroys containers, network, and test volume | `sandbox.mjs down` |
@@ -301,5 +351,10 @@ image contract:
 | Missing/short token returns 503 without failing startup | smoke step 6 without `DSH_PLUGIN_ADMIN_TOKEN`; offline tests |
 | Authorized list returns protocol 1, exact fields, stable order, filters | smoke step 6; offline tests |
 | Response and logs never contain the token | smoke step 6 |
+| Single-row toggle changes only the named row; siblings keep their state | smoke step 7; offline tests |
+| Identical toggle repeat is idempotent (`changed: false`) | smoke step 7; offline tests |
+| Toggle 400/404/409/401/503 coverage; token never logged | smoke step 7 (400/404/401); smoke step 6 without a token (503); offline tests (409) |
+| One audit record per accepted toggle, fields complete, token never written | smoke step 7; offline tests |
+| No bundle-level calls; the API cannot install or delete | offline tests (spies); the plugin registers only GET list + POST toggle |
 | Smoke is repeatable and gives useful failure diagnostics | `verify`; DOM snapshot, console, screenshots |
 | Docs cover prerequisites, start/stop commands, known limits | this README |

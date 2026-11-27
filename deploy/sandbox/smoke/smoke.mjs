@@ -4,6 +4,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import puppeteer from 'puppeteer-core'
 
 const LOG_PATH = process.env.DSH_LOG ?? '/dsh-home/dsh.log'
+// DSH_HOME is the mounted test volume; the plugin writes its audit log there.
+const AUDIT_PATH = process.env.DSH_AUDIT_LOG ?? '/dsh-home/plugin-admin-audit.jsonl'
 const LOGIN_TIMEOUT_MS = Number(process.env.DSH_LOGIN_TIMEOUT_MS ?? 90000)
 const ARTIFACTS_DIR = process.env.DSH_SMOKE_ARTIFACTS ?? '/artifacts'
 const PACKAGES = ['@local/sandbox-ui', '@local/sandbox-host', '@local/sandbox-worker']
@@ -350,13 +352,18 @@ async function adminFetch(page, options = {}) {
   const token = options.token === undefined ? (ADMIN_CONFIGURED ? ADMIN_TOKEN : 'x'.repeat(32)) : options.token
   const credentials = options.credentials ?? 'include'
   const query = options.query ?? ''
+  const method = options.method ?? 'GET'
+  const payload = options.body === undefined ? null : JSON.stringify(options.body)
   return page.evaluate(
-    async ({ token, credentials, query }) => {
+    async ({ token, credentials, query, method, payload }) => {
       const headers = token === null ? {} : { 'X-Admin-Token': token }
+      if (payload !== null) headers['Content-Type'] = 'application/json'
       const response = await fetch(`/api/admin/plugins${query}`, {
+        method,
         credentials,
         headers,
         cache: 'no-store',
+        ...(payload === null ? {} : { body: payload }),
       })
       let body = null
       try {
@@ -366,7 +373,7 @@ async function adminFetch(page, options = {}) {
       }
       return { status: response.status, body }
     },
-    { token, credentials, query },
+    { token, credentials, query, method, payload },
   )
 }
 
@@ -461,6 +468,138 @@ async function assertAdminApi(page) {
   log('admin API verified: 401/400/200, fields, filters, ordering')
 }
 
+// T3: single-row toggle through the admin API, isolation between sibling rows,
+// and the append-only JSONL audit trail. Runs after assertAdminApi, which
+// guarantees that every fixture row is listed and enabled.
+async function assertAdminToggle(page) {
+  if (!ADMIN_CONFIGURED) {
+    log('admin toggle skipped: DSH_PLUGIN_ADMIN_TOKEN is not configured')
+    return
+  }
+
+  const fixtureRows = async () => {
+    const list = await adminFetch(page)
+    assert.equal(list.status, 200)
+    const byEntry = new Map((list.body?.plugins ?? []).map((row) => [row.entryId, row]))
+    return PACKAGES.map(entryIdFor)
+      .map((entryId) => byEntry.get(entryId))
+      .filter((row) => row !== undefined)
+      .sort((left, right) => (left.entryId < right.entryId ? -1 : 1))
+  }
+
+  const rows = await fixtureRows()
+  assert.equal(rows.length, PACKAGES.length, 'the three fixture rows must be listed')
+  const middle = rows[1]
+  assert.ok(middle, 'the middle fixture row must be listed')
+  const siblings = rows.filter((row) => row.entryId !== middle.entryId)
+  assert.equal(siblings.length, 2)
+  assert.ok(rows.every((row) => row.enabled === true), 'every fixture row starts enabled')
+
+  const toggle = (enabled) =>
+    adminFetch(page, { method: 'POST', query: '/toggle', body: { entryId: middle.entryId, enabled } })
+
+  const off = await toggle(false)
+  assert.equal(off.status, 200)
+  assert.equal(off.body?.ok, true)
+  assert.equal(off.body?.entryId, middle.entryId)
+  assert.equal(off.body?.enabled, false)
+  assert.equal(off.body?.changed, true)
+  // The web profile has HMR, so a leaf row reload applies without a restart. If
+  // this ever reports restart-required the re-list below would contradict it.
+  assert.equal(off.body?.application, 'applied', `unexpected application: ${off.body?.application}`)
+  assert.equal(off.body?.restartReason, undefined)
+  assert.ok(!JSON.stringify(off.body).includes(ADMIN_TOKEN), 'the toggle response must not echo the token')
+
+  const afterOff = await fixtureRows()
+  const offRow = afterOff.find((row) => row.entryId === middle.entryId)
+  assert.equal(offRow?.enabled, false, 'the toggled row must be disabled')
+  for (const sibling of siblings) {
+    const current = afterOff.find((row) => row.entryId === sibling.entryId)
+    assert.equal(current?.enabled, true, `${sibling.entryId} must not change when ${middle.entryId} is disabled`)
+  }
+
+  const repeat = await toggle(false)
+  assert.equal(repeat.status, 200)
+  assert.equal(repeat.body?.changed, false, 'an identical toggle must be idempotent')
+  assert.equal(repeat.body?.enabled, false)
+
+  const on = await toggle(true)
+  assert.equal(on.status, 200)
+  assert.equal(on.body?.changed, true, 're-enabling a disabled row must change state')
+  assert.equal(on.body?.enabled, true)
+
+  const restored = await fixtureRows()
+  assert.ok(restored.every((row) => row.enabled === true), 'every fixture row must be enabled again')
+
+  const badBody = await adminFetch(page, {
+    method: 'POST',
+    query: '/toggle',
+    body: { entryId: middle.entryId },
+  })
+  assert.equal(badBody.status, 400, 'a toggle body without enabled must be rejected')
+  assert.equal(badBody.body?.error?.code, 'invalid-body')
+
+  const unknown = await adminFetch(page, {
+    method: 'POST',
+    query: '/toggle',
+    body: { entryId: 'include:missing-row', enabled: false },
+  })
+  assert.equal(unknown.status, 404, 'an unknown entryId must be 404')
+  assert.equal(unknown.body?.error?.code, 'unknown-entry')
+
+  const wrongToken = await adminFetch(page, {
+    token: 'w'.repeat(32),
+    method: 'POST',
+    query: '/toggle',
+    body: { entryId: middle.entryId, enabled: false },
+  })
+  assert.equal(wrongToken.status, 401, 'a wrong admin token must be 401 before the body is read')
+  assert.equal(wrongToken.body?.error?.code, 'admin-token-invalid')
+
+  const noToken = await adminFetch(page, {
+    token: null,
+    method: 'POST',
+    query: '/toggle',
+    body: { entryId: middle.entryId, enabled: false },
+  })
+  assert.equal(noToken.status, 401, 'a missing X-Admin-Token must be 401')
+
+  const auditRaw = await readFile(AUDIT_PATH, 'utf8').catch(() => '')
+  assert.ok(auditRaw.length > 0, `expected an audit log at ${AUDIT_PATH}`)
+  const records = auditRaw
+    .split('\n')
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line))
+  const mine = records.filter((record) => record.entryId === middle.entryId)
+  assert.ok(mine.length >= 3, `expected at least 3 audit records for ${middle.entryId}, got ${mine.length}`)
+  const accepted = mine.slice(-3)
+  assert.deepEqual(
+    accepted.map((record) => [record.from, record.to, record.changed]),
+    [
+      [true, false, true],
+      [false, false, false],
+      [false, true, true],
+    ],
+    'the audit trail must record the disabled, repeated, and re-enabled toggles in order',
+  )
+  for (const record of accepted) {
+    assert.equal(record.event, 'toggle')
+    assert.equal(record.route, '/api/admin/plugins/toggle')
+    assert.equal(record.result, 'accepted')
+    assert.match(record.time, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+    assert.match(record.actor, /^[0-9a-f]{16}$/)
+    assert.equal(record.application, 'applied')
+    assert.equal(record.restartReason, null, 'a record keeps restartReason, null when applied')
+  }
+  assert.ok(!auditRaw.includes(ADMIN_TOKEN), 'the audit log must never contain the token')
+  assert.ok(!(await readLog()).includes(ADMIN_TOKEN), 'the DSH log must not contain the token')
+
+  // Give the client bundle a moment to re-register after the restorative toggle
+  // so the Sandbox panel is available for the screenshots below.
+  await sleep(1500)
+  log('admin toggle verified: middle row off/on, siblings isolated, idempotent repeat, audit recorded')
+}
+
 async function snapshot(page) {
   try {
     return await page.evaluate(() => ({
@@ -552,6 +691,7 @@ try {
   await waitForCards(page)
   await closeOnboarding(page)
   await assertAdminApi(page)
+  await assertAdminToggle(page)
   await mkdir(ARTIFACTS_DIR, { recursive: true })
   const pluginsShot = `${ARTIFACTS_DIR}/sandbox-plugins.png`
   await page.screenshot({ path: pluginsShot, fullPage: true })

@@ -27,3 +27,7 @@ _Avoid_: 错误码, 权限
 **管理 token (admin token)**:
 管理员 HTTP API 的独立凭据，从 `DSH_PLUGIN_ADMIN_TOKEN` 读取，至少 32 字符；与 DSH owner 会话叠加校验，缺失时接口返回 503，不影响 DSH 启动。
 _Avoid_: API key, 密码
+
+**审计记录 (audit record)**:
+管理接口每接受一次启停就向 JSONL 文件追加的一行 JSON：时间、事件、路由、entryId、from/to、changed、application、restartReason 与 result；其中 actor 是管理 token 的 SHA-256 前 16 位，原始 token 绝不落盘。被拒绝的请求不记。
+_Avoid_: 日志行, 操作历史
