@@ -425,7 +425,7 @@ image contract:
 | Smoke is repeatable and gives useful failure diagnostics | `verify`; DOM snapshot, console, screenshots |
 | T4: toggle state survives a container restart | `lifecycle` restart phase |
 | T4: state survives a seed fingerprint change; the old patch is restored rather than overwritten | `lifecycle` seed-refresh phase; entrypoint seed block |
-| T4: a bundle added to a later image appears and can be toggled with no API change | `lifecycle` seed-refresh phase (`sandbox-extra`); rows derived from the profile |
+| T4: a bundle added to a later image appears as a row and can be toggled with no API change | `lifecycle` seed-refresh phase (`sandbox-extra`); rows derived from the profile |
 | T4: a stale patch entry does not block startup or the row list | `lifecycle` stale-patch phase |
 | T4 checks cover all four criteria and never call bundle or install APIs | `deploy/sandbox/lifecycle.mjs`; `test/lifecycle.test.mjs` |
 | Docs cover prerequisites, start/stop commands, known limits | this README |

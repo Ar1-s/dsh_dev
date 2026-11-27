@@ -13,6 +13,10 @@ if [ ! -d "$SEED_DIR/profiles/web" ]; then
   printf '[dsh-sandbox] ERROR: seed profile missing at %s/profiles/web\n' "$SEED_DIR" >&2
   exit 1
 fi
+if [ ! -d "$PLUGIN_DIR" ]; then
+  printf '[dsh-sandbox] ERROR: plugin sources missing at %s\n' "$PLUGIN_DIR" >&2
+  exit 1
+fi
 
 # Hash the profile files and the plugin sources. file: installs reference
 # /opt/plugins rather than copying every file, so the sources are part of the

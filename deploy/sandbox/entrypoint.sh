@@ -95,7 +95,8 @@ fi
 plugin_count=0
 while IFS= read -r name; do
   [ -n "$name" ] || continue
-  grep -q -- "$name" "$dump" || fail "plugin $name is missing from the dumped config"
+  grep -qF -e "name: '$name'" -e "name: \"$name\"" -e "name: $name" "$dump" \
+    || fail "plugin $name is missing from the dumped config"
   plugin_count=$((plugin_count + 1))
 done < "$expected"
 [ "$plugin_count" -gt 0 ] || fail "no image plugin bundle was found in the profile"

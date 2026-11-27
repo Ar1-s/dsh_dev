@@ -14,6 +14,10 @@ test('the entrypoint validates every image bundle instead of hardcoded rows', as
   assert.match(entrypoint, /dsh-sandbox-expected-plugins\.mjs/)
   assert.match(entrypoint, /plugin_count/)
   assert.match(entrypoint, /dump: \//)
+  assert.ok(
+    entrypoint.includes(`grep -qF -e "name: '$name'"`),
+    'entrypoint must match a row name scalar, not any mention of the package',
+  )
 })
 
 test('the image ships the T4 helpers and the upgrade fixture', async () => {
@@ -37,6 +41,7 @@ test('the image ships the T4 helpers and the upgrade fixture', async () => {
   assert.match(seed, /sha256sum/)
   assert.match(seed, /profiles\/web/)
   assert.match(seed, /\.seed-id/)
+  assert.match(seed, /plugin sources missing/)
 
   const upgrade = await read('Dockerfile.upgrade')
   assert.match(upgrade, /ARG BASE_IMAGE=dsh-sandbox:0\.2\.2-rc\.5/)
@@ -80,4 +85,6 @@ test('the sandbox CLI exposes the lifecycle command', async () => {
   const cli = await read('sandbox.mjs')
   assert.match(cli, /case 'lifecycle':/)
   assert.match(cli, /lifecycle\.mjs/)
+  assert.match(cli, /seed lifecycle check failed with exit code/)
+  assert.doesNotMatch(cli, /process\.exitCode = result\.status/)
 })

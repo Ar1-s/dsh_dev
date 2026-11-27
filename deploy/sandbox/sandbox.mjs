@@ -88,7 +88,7 @@ function lifecycle() {
     stdio: 'inherit',
   })
   if (result.error) fail(result.error.message)
-  process.exitCode = result.status ?? 1
+  if (result.status !== 0) fail(`seed lifecycle check failed with exit code ${result.status ?? 'unknown'}`)
 }
 
 function logs(follow = false) {
