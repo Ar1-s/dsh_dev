@@ -95,7 +95,7 @@ test('the lifecycle rotation phase checks token cutoff and audit continuity', as
     'phase 5/5',
     'token rotation',
     'INITIAL_TOKEN',
-    'actorFor(INITIAL_TOKEN)',
+    'actorFingerprint(INITIAL_TOKEN)',
     'notEqual(actorB, actorA,',
     "adminToken = ''",
     '503',

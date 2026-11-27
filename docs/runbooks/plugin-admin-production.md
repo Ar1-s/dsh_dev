@@ -173,18 +173,38 @@ First deployment:
 
 Rotation (planned change, short downtime):
 
-1. Generate token B and write it to the secret source. Keep token A in the
-   protected operator location until the rotation is verified (the secret
-   source itself now holds only B).
+1. Generate token B and write it to the secret source. Keep a protected copy
+   of token A at `/srv/dsh/secrets/dsh-plugin-admin-token.a` until the rotation
+   is verified (the secret source itself now holds only B).
 2. Recreate: `docker compose up -d --wait` (an environment change recreates
    the container).
-3. Verify with section 6 using A and B: A must return `401`, B must return
-   `200`. The new audit actor must differ from the old one, and the old audit
-   records must still be present.
+3. Run section 6 step 1 once to establish `/tmp/dsh.cookies`, then verify both
+   tokens explicitly:
+
+   ```sh
+   TOKEN_A=$(cat /srv/dsh/secrets/dsh-plugin-admin-token.a)
+   TOKEN_B=$(cat /srv/dsh/secrets/dsh-plugin-admin-token)
+   for t in "$TOKEN_A" "$TOKEN_B"; do
+     curl --cacert /etc/ssl/certs/dsh-root.crt -sS -b /tmp/dsh.cookies \
+       -o /dev/null -w '%{http_code}\n' \
+       -H "X-Admin-Token: $t" https://dsh.lan/api/admin/plugins
+   done
+   ```
+
+   Expect `401` then `200`; the `200` body still has `protocol: 1` and a
+   non-empty `plugins` array. Then check that the audit file appended records
+   for token B and still contains the token A records:
+
+   ```sh
+   docker compose exec -T dsh sh -c \
+     'f=$(ls -1t /data/dsh-home/logs/plugin-admin-audit-*.jsonl | head -1); tail -n 4 "$f"'
+   ```
+
+   The newest records carry a different `actor` value from the older ones.
 4. Failure-close check: in staging (not production), unset the token, recreate,
    confirm login and the UI still work and the admin API returns `503`.
-5. If anything fails: restore token A, recreate, and verify A works again. The
-   old audit records are unaffected either way.
+5. If anything fails: restore token A, recreate, and verify A works again.
+   Rotation only appends new audit records; it does not rewrite the old ones.
 6. There is no dual-token overlap: rotating is a recreate, so users see a short
    interruption. Do not attempt a hot swap; the plugin reads the environment
    per request, but the container must be recreated for a new value.

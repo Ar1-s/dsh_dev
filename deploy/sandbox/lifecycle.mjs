@@ -20,8 +20,9 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
+import { actorFingerprint } from '../../plugins/dsh-plugin-admin/src/audit.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -226,7 +227,7 @@ function fileOwner(path) {
 
 function auditFileMode() {
   const output = docker(
-    ['exec', CONTAINER, 'sh', '-c', 'f=$(ls -1t /data/dsh-home/logs/plugin-admin-audit-*.jsonl | head -1); stat -c "%a %U:%G" "$f"'],
+    ['exec', CONTAINER, 'sh', '-c', 'f=$(ls -1t /data/dsh-home/logs/plugin-admin-audit-*.jsonl | head -1); stat -c "%a %u:%g" "$f"'],
     { capture: true },
   )
   return output
@@ -402,8 +403,6 @@ async function phaseStalePatch() {
 
 async function phaseTokenRotation() {
   step('phase 5/5: token rotation fails closed and keeps the audit trail')
-  const actorFor = (token) =>
-    createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 16)
   const beforeRotation = readAuditRecords()
 
   await toggle(entryIdFor('sandbox-worker'), false)
@@ -414,8 +413,8 @@ async function phaseTokenRotation() {
     'both accepted toggles must add an audit record',
   )
   const actorA = withTokenA.at(-1).actor
-  assert.equal(actorA, actorFor(INITIAL_TOKEN), 'the audit actor must fingerprint the active token')
-  assert.equal(auditFileMode(), '600 node:node', 'the daily audit file must be private to the runtime user')
+  assert.equal(actorA, actorFingerprint(INITIAL_TOKEN), 'the audit actor must fingerprint the active token')
+  assert.equal(auditFileMode(), '600 1000:1000', 'the daily audit file must be private to the runtime user')
 
   const tokenB = randomBytes(24).toString('hex')
   adminToken = tokenB
@@ -442,7 +441,7 @@ async function phaseTokenRotation() {
   await toggle(entryIdFor('sandbox-worker'), true)
   const withTokenB = readAuditRecords()
   const actorB = withTokenB.at(-1).actor
-  assert.equal(actorB, actorFor(tokenB), 'new records must fingerprint the new token')
+  assert.equal(actorB, actorFingerprint(tokenB), 'new records must fingerprint the new token')
   assert.notEqual(actorB, actorA, 'the audit actor must change when the token rotates')
   assert.ok(withTokenB.length >= withTokenA.length + 2)
 

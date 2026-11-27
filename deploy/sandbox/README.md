@@ -175,7 +175,7 @@ criteria plus the T6 token-rotation check end to end, without a browser:
 | Restart | disables `sandbox-host`, checks the patch file (owner 1000:1000), restarts the container, and asserts the row is still disabled and the patch bytes are unchanged |
 | Seed refresh | builds the upgrade image, asserts its fingerprint differs, recreates the container on it, asserts a backup was added (at most three), the patch bytes and disabled row survived, and `sandbox-extra` appeared enabled; toggles it off and on |
 | Stale patch | appends `{ id: removed-row, disabled: true }` to the live patch file, restarts, asserts the `not found` warning, a working list/toggle, and that no removed row is listed |
-| Token rotation | writes audit records under token A, recreates with token B, asserts A is 401 and B is 200, the old records survive byte-for-byte, new actors fingerprint B, then recreates with an empty token and asserts the admin API is 503 while login still works |
+| Token rotation | writes audit records under token A, recreates with token B, asserts A is 401 and B is 200, the old records are still present unchanged, new actors fingerprint B, then recreates with an empty token and asserts the admin API is 503 while login still works |
 
 The check uses only `GET /api/admin/plugins` and
 `POST /api/admin/plugins/toggle`; the fourth bundle is installed at image build
@@ -409,8 +409,8 @@ image contract:
 - **The audit log is a host file, not the DSH log.** It lives in
   `$DSH_HOME/logs` (or `DSH_PLUGIN_ADMIN_AUDIT_LOG`), one file per UTC day,
   and survives container restarts on the named volume; the smoke reads the
-  latest file through the read-only mount. Pruning old daily files is an
-  operator policy.
+  matching daily files through the read-only mount. Pruning old daily files is
+  an operator policy.
 - **Onboarding is manual for humans.** The smoke dismisses the preview and
   get-started dialogs; a human must do the same on first visit.
 - **The seed refresh is image-sized, not production-sized.** It keeps the patch

@@ -3,7 +3,7 @@
 - Ticket: [#21](https://github.com/Ar1-s/dsh_dev/issues/21) (parent [#15](https://github.com/Ar1-s/dsh_dev/issues/15))
 - Date: 2026-11-27
 - Repository: `Ar1-s/dsh_dev`, branch `main`
-- Base commits: T1 `9ee72dd`, T2 `28ad994`, T3 `51ce884`, T4 `1f71740` + `677214f`, T5 `4e0182c`, plus the T6 commit that adds this report and the `verify` change
+- Base commits: T1 `9ee72dd`, T2 `28ad994`, T3 `51ce884`, T4 `1f71740` + `677214f`, T5 `4e0182c`; T6 `7a41a33` + `fecd56c` + `948d14c`, plus review follow-ups
 - Scope: local acceptance of T2-T5 plus the admin-token and audit checks required by #21. Production deployment is **not** performed; the execution path is in `docs/runbooks/plugin-admin-production.md`.
 - Local environment: Windows host, Docker Desktop 28.3.3 with Linux containers (x86_64), Docker Compose v2.39.2-desktop.1, Node.js 24.21.0 (bundled DSH runtime), sandbox image `dsh-sandbox:0.2.2-rc.5`.
 
@@ -50,7 +50,7 @@ both ran.
 | Offline contract suites | `node --test ...`: 65 tests, 65 pass, 0 fail | PASS |
 | Clean-room run in one command | `sandbox.mjs verify` (token exported); final success line above | PASS |
 | Token generation/injection/rotation/failure-close | `lifecycle` phase 5, executed inside `verify`; section 4 | PASS |
-| Audit location/format/retention | `lifecycle` phase 5; smoke step 7; section 5 | PASS |
+| Audit location/format/retention | `lifecycle` phase 5; smoke step 7; section 5 | PASS (append is best-effort; section 7.3) |
 | T2 admin API | offline `api.test.mjs`; smoke step 6 | PASS |
 | T3 single-row toggle + audit | offline `api.test.mjs`; smoke step 7 | PASS |
 | T4 seed lifecycle | `sandbox.mjs lifecycle` (part of `verify`); offline `lifecycle.test.mjs` | PASS |
@@ -62,7 +62,7 @@ both ran.
 | Criterion | Where satisfied | Status |
 | --- | --- | --- |
 | A clean sandbox starts with one command and the full suite is green | `sandbox.mjs verify` now runs the offline suites first, then the clean-room smoke and lifecycle. Section 2 records the green run. Export a token for the authorized smoke path; without one the offline suite still covers authorization and the smoke checks the 503 path. | PASS |
-| The acceptance report covers the T2-T5 acceptance items and failure scenarios | Sections 4-7 and the contract tests listed there | PASS |
+| The acceptance report covers the T2-T5 acceptance items and failure scenarios | Sections 4-7 and the contract tests listed there; audit append failures remain a documented limitation (section 7.3) | PASS |
 | The production integration runbook is executable and contains verification and rollback | `docs/runbooks/plugin-admin-production.md` | PASS (documented; execution belongs to the production change) |
 | #15 records implementation status and known limitations, and stays open | #15 body update; section 7 is the source text | PASS |
 
@@ -83,12 +83,12 @@ phases, so it is part of `node deploy/sandbox/sandbox.mjs verify`:
 
 | Step | Assertion |
 | --- | --- |
-| Write audit records under token A | both accepted toggles add a record; the actor equals `sha256(A).slice(0, 16)`; the daily file is `600 node:node` |
+| Write audit records under token A | both accepted toggles add a record; the actor equals `sha256(A).slice(0, 16)`; the daily file is `600 1000:1000` |
 | Recreate the container with token B | old A answers `401`; new B answers `200` with `protocol: 1` |
 | Read the audit records after the recreate | every record written before the recreate is still present and unchanged |
 | Toggle under token B | new records carry `sha256(B).slice(0, 16)`, which differs from the A actor |
 | Recreate with an empty token | DSH login still works; the admin list answers `503` |
-| Teardown | the phase ends with `down -v`; no token or audit file is left behind |
+| Teardown | after phase 5, `main` runs `down -v`; no token or audit file is left behind |
 
 Token values are random per run and are not recorded; the phase asserts the
 fingerprints and the status transitions instead. The rotation path is a
@@ -105,9 +105,9 @@ no dual-token overlap (section 7).
 
 ### 5.1 Location
 
-- Default: `$DSH_HOME/logs/plugin-admin-audit-YYYY-MM-DD.jsonl`, where the date is the UTC day of the record. In the sandbox this is `/data/dsh-home/logs/plugin-admin-audit-YYYY-MM-DD.jsonl` on the named volume `dsh-sandbox-dsh-home`; smoke reads the latest file through a read-only mount.
+- Default: `$DSH_HOME/logs/plugin-admin-audit-YYYY-MM-DD.jsonl`, where the date is the UTC day of the record. In the sandbox this is `/data/dsh-home/logs/plugin-admin-audit-YYYY-MM-DD.jsonl` on the named volume `dsh-sandbox-dsh-home`; smoke reads every matching daily file through a read-only mount, so a run that crosses UTC midnight still finds the records.
 - Override: `DSH_PLUGIN_ADMIN_AUDIT_LOG` (absolute path, one file). If `DSH_HOME` is unset, the plugin falls back to `$HOME/logs`.
-- The plugin creates the `logs` directory with mode `0700` when it is missing and the file with mode `0600`. It does not change the mode of an existing `DSH_HOME`. Lifecycle phase 5 asserts that the daily file is `600 node:node`.
+- The plugin creates the `logs` directory with mode `0700` when it is missing and the file with mode `0600`. It does not change the mode of an existing `DSH_HOME`. Lifecycle phase 5 asserts that the daily file is `600 1000:1000` (the runtime uid:gid).
 
 ### 5.2 Format
 
@@ -214,7 +214,7 @@ Smoke steps 8-9 assert:
 
 - `deploy/sandbox/artifacts/sandbox-plugins.png`, `sandbox-ui.png`: successful screenshots written by smoke (ignored by git).
 - `deploy/sandbox/sandbox.log`: logs collected by the `verify` run (ignored by git).
-- `.cache/t6-verify.out.log`: raw transcript of the green `verify` run summarized here (ignored by git). The rotation check is part of `lifecycle`, not a separate local script.
+- `.cache/t6-verify3.log`: raw transcript of the green `verify` run summarized here. It is an untracked local file (not committed, not covered by the root `.gitignore`); the committed proof is `lifecycle` phase 5 plus the offline contract tests. The file is UTF-16 because PowerShell redirected it; read it with that encoding. The rotation check is part of `lifecycle`, not a separate local script.
 - `plugins/dsh-plugin-admin/test/api.test.mjs`: T2/T3 contract and failure matrix.
 - `deploy/sandbox/test/*.test.mjs`: sandbox wiring, fixtures, entrypoint/seed contract, CLI.
 - `deploy/sandbox/smoke/smoke.mjs`: browser evidence for T2-T5 (assertions summarized in `deploy/sandbox/README.md`).

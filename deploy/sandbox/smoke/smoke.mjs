@@ -43,7 +43,10 @@ async function readAudit() {
     .filter((name) => /^plugin-admin-audit-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
     .sort()
   if (files.length === 0) return ''
-  return readFile(join(AUDIT_DIR, files.at(-1)), 'utf8').catch(() => '')
+  const contents = await Promise.all(
+    files.map((name) => readFile(join(AUDIT_DIR, name), 'utf8').catch(() => '')),
+  )
+  return contents.join('')
 }
 
 async function waitForLoginUrl() {
