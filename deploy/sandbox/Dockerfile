@@ -23,7 +23,13 @@ RUN npm install -g \
 
 # The sandbox mirrors the production layout from docs/specs §5.2: the build
 # context is the repo root, so product plugins come from plugins/.
-COPY deploy/sandbox/fixtures /opt/plugins
+#
+# Only the base fixtures live in the base image. T4's sandbox-extra fixture is
+# installed by Dockerfile.upgrade, which simulates an image upgrade that adds a
+# bundle to the seed.
+COPY deploy/sandbox/fixtures/sandbox-ui /opt/plugins/sandbox-ui
+COPY deploy/sandbox/fixtures/sandbox-host /opt/plugins/sandbox-host
+COPY deploy/sandbox/fixtures/sandbox-worker /opt/plugins/sandbox-worker
 
 # Every fixture is its own bundle with exactly one leaf row, so the native
 # plugin page can enable and disable each row independently.
@@ -37,17 +43,18 @@ RUN dsh plugin --profile web add file:/opt/plugins/dsh-plugin-admin --save-exact
 
 COPY deploy/sandbox/entrypoint.sh /usr/local/bin/dsh-sandbox-entrypoint
 COPY deploy/sandbox/healthcheck.mjs /usr/local/bin/dsh-sandbox-health.mjs
-RUN chmod 0755 /usr/local/bin/dsh-sandbox-entrypoint
+# T4: the entrypoint derives expected bundle rows from the profile instead of
+# hardcoding fixture names, and both images share one fingerprint recipe.
+COPY deploy/sandbox/expected-plugins.mjs /usr/local/bin/dsh-sandbox-expected-plugins.mjs
+COPY deploy/sandbox/seed-id.sh /usr/local/bin/dsh-sandbox-seed-id
+RUN chmod 0755 /usr/local/bin/dsh-sandbox-entrypoint /usr/local/bin/dsh-sandbox-seed-id
 
 # Fingerprint the image seed and the installed plugin sources. The entrypoint
 # refreshes a named volume from this seed when the fingerprint changes, while
 # preserving the user's patch layer. Hashing the source plugins as well matters
 # because file: installs can reference /opt/plugins instead of copying every
 # file.
-RUN { find /opt/dsh-seed/profiles/web -type f -print0; \
-      find /opt/plugins -type f -print0; } \
-    | sort -z | xargs -0 sha256sum \
-    | sha256sum | awk '{print $1}' > /opt/dsh-seed/.seed-id
+RUN /usr/local/bin/dsh-sandbox-seed-id
 
 # The seed is build-time only. Runtime state lives on the named volume, so the
 # default for a bare "docker run" is the same as the compose service.

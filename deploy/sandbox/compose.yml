@@ -12,7 +12,9 @@ services:
       dockerfile: deploy/sandbox/Dockerfile
       args:
         NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
-    image: dsh-sandbox:0.2.2-rc.5
+    # Overridable so the T4 lifecycle test can recreate the container from the
+    # upgrade image; the default stays the release tag.
+    image: dsh-sandbox:${SANDBOX_IMAGE_TAG:-0.2.2-rc.5}
     container_name: dsh-sandbox-dsh
     hostname: dsh-sandbox
     environment:

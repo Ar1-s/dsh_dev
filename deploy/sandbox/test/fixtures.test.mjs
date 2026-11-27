@@ -8,9 +8,10 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const SANDBOX = resolve(HERE, '..')
 
 const FIXTURES = [
-  { dir: 'sandbox-ui', client: true },
-  { dir: 'sandbox-host', client: false },
-  { dir: 'sandbox-worker', client: false },
+  { dir: 'sandbox-ui', client: true, image: 'base' },
+  { dir: 'sandbox-host', client: false, image: 'base' },
+  { dir: 'sandbox-worker', client: false, image: 'base' },
+  { dir: 'sandbox-extra', client: false, image: 'upgrade' },
 ]
 
 async function readJson(path) {
@@ -67,15 +68,36 @@ test('the client fixture ships a classic client bundle for its package id', asyn
   assert.match(client, /data-sandbox-ui/)
 })
 
-test('the image installs every fixture as its own profile bundle', async () => {
+test('the base image installs only the base fixtures', async () => {
   const dockerfile = await readFile(join(SANDBOX, 'Dockerfile'), 'utf8')
-  for (const fixture of FIXTURES) {
+  for (const fixture of FIXTURES.filter((entry) => entry.image === 'base')) {
+    assert.match(
+      dockerfile,
+      new RegExp(`COPY deploy/sandbox/fixtures/${fixture.dir} /opt/plugins/${fixture.dir}`),
+      `Dockerfile must copy ${fixture.dir}`,
+    )
     assert.match(
       dockerfile,
       new RegExp(`dsh plugin --profile web add file:/opt/plugins/${fixture.dir}`),
       `Dockerfile must install ${fixture.dir}`,
     )
   }
+  assert.doesNotMatch(
+    dockerfile,
+    /COPY deploy\/sandbox\/fixtures\/sandbox-extra|dsh plugin --profile web add file:\/opt\/plugins\/sandbox-extra/,
+  )
+})
+
+test('the upgrade image adds the extra fixture to the seed', async () => {
+  const dockerfile = await readFile(join(SANDBOX, 'Dockerfile.upgrade'), 'utf8')
+  assert.match(dockerfile, /\nARG BASE_IMAGE=dsh-sandbox:0\.2\.2-rc\.5\n/)
+  assert.match(dockerfile, /^FROM \$\{BASE_IMAGE\}$/m)
+  assert.match(dockerfile, /COPY deploy\/sandbox\/fixtures\/sandbox-extra \/opt\/plugins\/sandbox-extra/)
+  assert.match(
+    dockerfile,
+    /dsh plugin --profile web add file:\/opt\/plugins\/sandbox-extra --save-exact/,
+  )
+  assert.match(dockerfile, /RUN \/usr\/local\/bin\/dsh-sandbox-seed-id/)
 })
 
 test('compose keeps the sandbox isolated and loopback-only', async () => {

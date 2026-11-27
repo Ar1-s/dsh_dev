@@ -1,4 +1,4 @@
-# Local multi-plugin sandbox (T1-T3)
+# Local multi-plugin sandbox (T1-T4)
 
 This directory is the repeatable local Docker sandbox for the **plugin
 management API** work (issue #15). T1 built the acceptance base: a fixed DSH
@@ -6,8 +6,11 @@ image with one profile and three independent leaf plugin rows. T2 added the
 read surface: `@local/dsh-plugin-admin`, a host-only plugin that serves
 `GET /api/admin/plugins` behind the DSH owner login and an independent admin
 token. T3 (issue #18) adds single-row enable/disable through
-`POST /api/admin/plugins/toggle` and an append-only JSONL audit trail. The
-native **Plugins** page remains the manual control surface.
+`POST /api/admin/plugins/toggle` and an append-only JSONL audit trail. T4
+(issue #19) fixes the seed lifecycle: the entrypoint keeps the profile patch
+layer across container restarts and image upgrades, discovers newly installed
+bundles from the profile instead of a hardcoded list, and leaves a stale patch
+entry harmless. The native **Plugins** page remains the manual control surface.
 
 ## What is in the box
 
@@ -16,6 +19,7 @@ native **Plugins** page remains the manual control surface.
 | `@local/sandbox-ui` | `sandbox-ui` | host + visible web client | A row can contribute a client panel and a sidebar entry. |
 | `@local/sandbox-host` | `sandbox-host` | host only | A pure host row loads without a client bundle. |
 | `@local/sandbox-worker` | `sandbox-worker` | host only, effect logs | A row can be switched off and on independently; its effect is disposed. |
+| `@local/sandbox-extra` | `sandbox-extra` | host only | A bundle added by a later image appears automatically after the seed refresh; state of the existing rows survives. Installed only by the upgrade test image, never by the base image. |
 
 Every fixture is its own package and its own profile bundle, with exactly one
 patch row. That keeps row-level enable/disable equivalent to package-level
@@ -26,8 +30,9 @@ The image also installs `@local/dsh-plugin-admin` from the repository's
 `plugins/` directory (the production home for first-party plugins, see
 `docs/specs/v1-intranet-server.md` §5.2). Its patch row is `plugin-admin`.
 Because the sandbox build context is now the repository root, the Dockerfile
-copies both `deploy/sandbox/fixtures` and `plugins/dsh-plugin-admin` into
-`/opt/plugins`.
+copies `plugins/dsh-plugin-admin` and the three base fixtures into
+`/opt/plugins`. `deploy/sandbox/Dockerfile.upgrade` builds a second image
+from the base one and adds `sandbox-extra`; only the lifecycle test uses it.
 
 The image fixes:
 
@@ -126,6 +131,50 @@ sibling isolation), and the audit records those accepted toggles produce. It
 also asserts the token string does not appear in any response, the audit file,
 or the DSH log.
 
+## Seed lifecycle (T4)
+
+The image seed lives at `/opt/dsh-seed`; the named volume starts as a copy of
+it under `$DSH_HOME` (`/data/dsh-home`). On every start the entrypoint:
+
+1. If `profiles/web` does not exist yet, copies the seed and records the seed
+   fingerprint in `$DSH_HOME/.seed-id`.
+2. If the fingerprint of the image seed differs (new image), moves the existing
+   profile to `profiles/web.bak-<timestamp>`, copies the new seed, restores the
+   previous `profiles/web/cordis.patch.yml` into it, and keeps the three newest
+   backups. `cordis.patch.yml` is the only profile file carried across.
+3. Fixes ownership to uid/gid 1000 and runs `dsh --profile web --dump-config`
+   as uid 1000.
+4. Derives the expected rows from the profile itself:
+   `/usr/local/bin/dsh-sandbox-expected-plugins.mjs` reads
+   `profiles/web/package.json`, takes every dependency whose spec starts with
+   `file:` or `link:` whose installed package declares `dsh.bundle.patch`,
+   and prints one package name per line. The entrypoint fails unless every such
+   bundle appears in the dumped config and at least one exists.
+5. Starts DSH. A patch entry naming a row that no longer exists produces
+   `entry "<id>" not found` on stderr; that warning is tagged
+   `[dsh-sandbox] dump:` and does not block startup or the plugin list.
+
+Because rows come from the profile seed rather than a list in the entrypoint,
+a later image that installs another bundle (`Dockerfile.upgrade` adds
+`@local/sandbox-extra`) gets its row automatically after the seed refresh,
+while the toggles already written to `cordis.patch.yml` are still applied by
+row id. The seed fingerprint recipe is shared: `seed-id.sh` is copied into the
+image as `dsh-sandbox-seed-id`, called by both Dockerfiles.
+
+`node deploy/sandbox/sandbox.mjs lifecycle` drives the four acceptance
+criteria end to end, without a browser:
+
+| Phase | What it does |
+| --- | --- |
+| Clean start | destroys the volume, builds and starts the base image, asserts the seed is copied unchanged and the three base rows are enabled |
+| Restart | disables `sandbox-host`, checks the patch file (owner 1000:1000), restarts the container, and asserts the row is still disabled and the patch bytes are unchanged |
+| Seed refresh | builds the upgrade image, asserts its fingerprint differs, recreates the container on it, asserts a backup was added (at most three), the patch bytes and disabled row survived, and `sandbox-extra` appeared enabled; toggles it off and on |
+| Stale patch | appends `{ id: removed-row, disabled: true }` to the live patch file, restarts, asserts the `not found` warning, a working list/toggle, and that no removed row is listed |
+
+The check uses only `GET /api/admin/plugins` and
+`POST /api/admin/plugins/toggle`; the fourth bundle is installed at image build
+time, so no bundle or install endpoint is involved.
+
 ## Prerequisites
 
 
@@ -175,9 +224,14 @@ node deploy/sandbox/sandbox.mjs smoke
 # With DSH_PLUGIN_ADMIN_TOKEN exported, smoke also checks the 200 path;
 # without it, smoke checks that the admin API answers 503 and DSH still starts.
 
-# Full clean-room check: destroy, build/start, smoke, collect logs, destroy
-# On failure it stops at the failing step and leaves the resources in place,
-# with the failure screenshot and logs, so the failure can be diagnosed.
+# T4 seed-lifecycle check: clean start, restart, seed refresh on an upgraded
+# image, stale patch entry. Destroys the volume and starts from the base image.
+node deploy/sandbox/sandbox.mjs lifecycle
+
+# Full clean-room check: destroy, build/start, smoke, collect logs, run the
+# lifecycle check, destroy. On failure it stops at the failing step and leaves
+# the resources in place, with the failure screenshot and logs, so the failure
+# can be diagnosed.
 node deploy/sandbox/sandbox.mjs verify
 
 # Inspect
@@ -207,7 +261,7 @@ share the URL or commit logs containing it.
 
 The first human visit shows the preview/workspace screen. Click **继续**
 (Continue), then close the **开始使用** (Get started) dialog. The sidebar
-**插件** (Plugins) page then shows the three installed packages.
+**插件** (Plugins) page then shows the four installed packages.
 
 ## What the smoke test asserts
 
@@ -259,20 +313,23 @@ All resources are explicitly named and project-scoped:
 | Network | `dsh-sandbox-net` |
 | Volume | `dsh-sandbox-dsh-home` |
 | Host port | `127.0.0.1:${SANDBOX_PORT:-38080}` |
-| Image | `dsh-sandbox:0.2.2-rc.5` |
+| Image | `dsh-sandbox:${SANDBOX_IMAGE_TAG:-0.2.2-rc.5}` (lifecycle upgrade image: `...-upgrade`) |
 | Smoke image | `dsh-sandbox-smoke:0.2.2-rc.5` |
 
 The DSH container is read-only apart from `/tmp` and the named volume. It
 drops all capabilities except the five needed to initialize the volume and
 drop privileges (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`),
 and runs DSH as uid/gid 1000. Only a loopback host port is published; there is
-no Caddy, TLS, or public ingress in T1-T3.
+no Caddy, TLS, or public ingress in T1-T4.
 
 The entrypoint seeds `/data/dsh-home` from the image profile once. On a later
 image with a different seed fingerprint, it backs up the old profile, copies
 the new seed, restores the old `cordis.patch.yml`, and keeps the three newest
-backups. This is the sandbox-sized version of the seed lifecycle; the full
-production behavior is T4 (#19).
+backups. Rows are derived from the seeded profile (every `file:`/`link:`
+bundle that declares a patch), so a bundle added to a later image appears
+without an entrypoint change, and a stale patch entry only warns. T4 (#19)
+covers this contract; the upgrade image and lifecycle command above are the
+test harness for it.
 
 `down` runs `docker compose down -v --remove-orphans`. It removes only this
 project's container, network, and named volume. It never runs `docker system
@@ -293,7 +350,7 @@ diagnosis, and the operator runs `down` when finished.
 
 ## Deviations from the production spec (§5)
 
-This is a local T1-T3 sandbox, not the production deployment. The differences
+This is a local T1-T4 sandbox, not the production deployment. The differences
 are deliberate and documented here so they are not mistaken for the final
 image contract:
 
@@ -308,15 +365,22 @@ image contract:
   smoke-test terminal/subprocess/PTY behavior; that is T6 work.
 - The base image is a moving tag by default; the digest used for the local run
   is recorded above. A production build should pin it in a versions lock.
+- `Dockerfile.upgrade` and the `sandbox-extra` fixture exist only to test the
+  seed refresh. The production image gets new bundles from its own build; it
+  does not add a test layer.
+- The lifecycle check writes a stale patch entry and toggles rows through the
+  admin API. That is a test harness exercising the contract, not a deployment
+  path; the entrypoint never edits the patch file.
+- `SANDBOX_IMAGE_TAG` selects the compose image tag so the base and upgrade
+  images share one Compose file. The default tag is unchanged.
 
 ## Known limitations
 
 - **DSH is pinned to 0.2.2-rc.5.** This is deliberate for reproducibility.
 - **The admin API is row-level only.** List and single-row toggle exist;
   bundle-level operations, install/remove, and runtime install stay out of scope
-  for v1. Seed lifecycle (T4, #19), client HMR sync (T5, #20), the production
-  Dockerfile, and Caddy/TLS are later tickets. The sandbox still exposes only a
-  loopback port.
+  for v1. Client HMR sync (T5, #20), the production Dockerfile, and Caddy/TLS
+  are later tickets. The sandbox still exposes only a loopback port.
 - **Toggles are audited, reads are not.** Only accepted toggles append to the
   JSONL audit file; list calls and rejected requests are not recorded.
 - **The audit log is a host file, not the DSH log.** It lives in `$DSH_HOME`
@@ -324,8 +388,10 @@ image contract:
   named volume; the smoke reads it through the read-only mount.
 - **Onboarding is manual for humans.** The smoke dismisses the preview and
   get-started dialogs; a human must do the same on first visit.
-- **The seed refresh is sandbox-sized.** It keeps the patch layer and three
-  backups, but it does not attempt the full production seed contract.
+- **The seed refresh is image-sized, not production-sized.** It keeps the patch
+  layer, three backups, and derives the expected rows from the seeded profile,
+  but it does not take a `BUILD_REVISION` argument or prune runtime
+  dependencies; those remain §5.3 production details.
 - **pnpm/corepack remain in the runtime image.** The sandbox favors a simple, working
   image over the production runtime-install constraint. The production image
   is specified in `docs/specs/v1-intranet-server.md` §5.
@@ -339,7 +405,7 @@ image contract:
 
 ## Acceptance checklist
 
-| T1-T3 acceptance criterion | Where satisfied |
+| T1-T4 acceptance criterion | Where satisfied |
 | --- | --- |
 | One command builds and starts from a clean state | `sandbox.mjs up` / `verify` |
 | One command destroys containers, network, and test volume | `sandbox.mjs down` |
@@ -357,4 +423,9 @@ image contract:
 | One audit record per accepted toggle, fields complete, token never written | smoke step 7; offline tests |
 | No bundle-level calls; the API cannot install or delete | offline tests (spies); the plugin registers only GET list + POST toggle |
 | Smoke is repeatable and gives useful failure diagnostics | `verify`; DOM snapshot, console, screenshots |
+| T4: toggle state survives a container restart | `lifecycle` restart phase |
+| T4: state survives a seed fingerprint change; the old patch is restored rather than overwritten | `lifecycle` seed-refresh phase; entrypoint seed block |
+| T4: a bundle added to a later image appears and can be toggled with no API change | `lifecycle` seed-refresh phase (`sandbox-extra`); rows derived from the profile |
+| T4: a stale patch entry does not block startup or the row list | `lifecycle` stale-patch phase |
+| T4 checks cover all four criteria and never call bundle or install APIs | `deploy/sandbox/lifecycle.mjs`; `test/lifecycle.test.mjs` |
 | Docs cover prerequisites, start/stop commands, known limits | this README |

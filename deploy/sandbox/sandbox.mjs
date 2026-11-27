@@ -80,6 +80,17 @@ function down() {
   compose(['down', '-v', '--remove-orphans'])
 }
 
+function lifecycle() {
+  const result = spawnSync(process.execPath, [resolve(HERE, 'lifecycle.mjs')], {
+    cwd: HERE,
+    encoding: 'utf8',
+    env: process.env,
+    stdio: 'inherit',
+  })
+  if (result.error) fail(result.error.message)
+  process.exitCode = result.status ?? 1
+}
+
 function logs(follow = false) {
   const args = ['logs', '--no-color', '--tail', '200']
   if (follow) args.push('--follow')
@@ -104,7 +115,8 @@ function usage() {
 Commands:
   up        Build the image, start the isolated sandbox, wait for health, and print the login URL
   smoke     Start the sandbox and run the Chromium smoke test
-  verify    Destroy, start from clean state, run smoke, collect logs, destroy
+  lifecycle Run the T4 seed-lifecycle check: restart, seed refresh, new bundle, stale patch
+  verify    Destroy, start from clean state, run smoke, collect logs, run lifecycle, destroy
   down      Remove the sandbox containers, network, and test volume
   logs      Print the last 200 DSH log lines (--follow to stream)
   status    Show the sandbox compose status
@@ -112,8 +124,9 @@ Commands:
   collect   Write all compose logs to deploy/sandbox/sandbox.log
 
 Environment:
-  SANDBOX_PORT  Loopback host port (default 38080)
-  NODE_IMAGE    Base image override for restricted networks
+  SANDBOX_PORT       Loopback host port (default 38080)
+  NODE_IMAGE         Base image override for restricted networks
+  SANDBOX_IMAGE_TAG  Base image tag (default 0.2.2-rc.5); lifecycle adds -upgrade
 `)
 }
 
@@ -126,12 +139,16 @@ switch (command) {
   case 'smoke':
     smoke()
     break
+  case 'lifecycle':
+    lifecycle()
+    break
   case 'verify':
     down()
     up()
     smoke()
     collect()
     down()
+    lifecycle()
     console.log('sandbox verify passed; logs collected and all sandbox resources were removed')
     break
   case 'down':

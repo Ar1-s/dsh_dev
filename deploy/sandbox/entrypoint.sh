@@ -75,10 +75,31 @@ if grep -Eqi 'skipping|did not activate|startup failed' "$dump_err"; then
   cat "$dump_err" >&2
   fail "profile validation reported a plugin failure"
 fi
-for row in sandbox-ui sandbox-host sandbox-worker; do
-  grep -q -- "- id: $row" "$dump" || fail "plugin row $row is missing from the dumped config"
-done
-log "three sandbox fixture rows are present in the profile"
+# Warnings such as a patch entry that points at a removed row are not fatal,
+# but they must stay visible: otherwise a stale cordis.patch.yml rots silently.
+# DSH reports them on stderr while still exiting 0.
+if [ -s "$dump_err" ]; then
+  sed 's/^/[dsh-sandbox] dump: /' "$dump_err" >&2
+fi
+
+# Every bundle the image installed must still have a row in the dumped profile.
+# Deriving the list from the profile keeps image upgrades self-asserting: a
+# bundle added to the seed is checked automatically, and a bundle removed from
+# the seed stops being asserted. No bundle or install API is involved.
+expected=/tmp/dsh-sandbox-expected-plugins.txt
+if ! node /usr/local/bin/dsh-sandbox-expected-plugins.mjs "$DSH_HOME/profiles/$PROFILE" \
+  > "$expected" 2> /tmp/dsh-sandbox-expected-plugins.err; then
+  cat /tmp/dsh-sandbox-expected-plugins.err >&2 || true
+  fail "could not derive the image plugin bundles from the profile"
+fi
+plugin_count=0
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
+  grep -q -- "$name" "$dump" || fail "plugin $name is missing from the dumped config"
+  plugin_count=$((plugin_count + 1))
+done < "$expected"
+[ "$plugin_count" -gt 0 ] || fail "no image plugin bundle was found in the profile"
+log "$plugin_count image plugin bundles are present in the profile"
 
 BIND_IP=$(hostname -i | awk '{print $1}')
 [ -n "$BIND_IP" ] || fail "could not resolve a container IPv4 address"

@@ -1,0 +1,16 @@
+# T4 seed lifecycle: a "new image" that adds one more leaf bundle.
+#
+# lifecycle.mjs builds this on top of the base sandbox image to simulate an
+# image upgrade: the seed profile gains @local/sandbox-extra, the fingerprint
+# changes, and the entrypoint must refresh the volume while preserving the
+# user's cordis.patch.yml. Installing the bundle here is a build-time `dsh
+# plugin add`; no runtime install or bundle API is involved.
+ARG BASE_IMAGE=dsh-sandbox:0.2.2-rc.5
+FROM ${BASE_IMAGE}
+
+COPY deploy/sandbox/fixtures/sandbox-extra /opt/plugins/sandbox-extra
+
+RUN DSH_HOME=/opt/dsh-seed dsh plugin --profile web add file:/opt/plugins/sandbox-extra --save-exact
+
+# Recompute the seed fingerprint with the same recipe as the base image.
+RUN /usr/local/bin/dsh-sandbox-seed-id

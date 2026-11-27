@@ -1,0 +1,4 @@
+- insert:
+    - id: sandbox-extra
+      name: '@local/sandbox-extra'
+      config: {}
