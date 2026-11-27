@@ -120,11 +120,12 @@ adds.
 ### Audit trail
 
 Every accepted toggle appends one JSONL line to
-`plugin-admin-audit.jsonl` in `$DSH_HOME` (override with
-`DSH_PLUGIN_ADMIN_AUDIT_LOG`). In the sandbox that is
-`/data/dsh-home/plugin-admin-audit.jsonl`, readable from the smoke container's
-read-only `/dsh-home` mount. The record schema and token-handling rules live in
-the plugin README; the sandbox adds only this path.
+`$DSH_HOME/logs/plugin-admin-audit-<UTC date>.jsonl` (override the exact file
+with `DSH_PLUGIN_ADMIN_AUDIT_LOG`). In the sandbox that is
+`/data/dsh-home/logs/plugin-admin-audit-YYYY-MM-DD.jsonl`, readable from the
+smoke container's read-only `/dsh-home` mount. The record schema,
+token-handling rules, and the UTC-day file rotation live in the plugin README;
+the sandbox adds only this path.
 
 The token is never returned and never written to DSH logs or the audit/error
 paths. `deploy/sandbox/smoke` exercises the unauthenticated 401, missing/wrong
@@ -165,8 +166,8 @@ while the toggles already written to `cordis.patch.yml` are still applied by
 row id. The seed fingerprint recipe is shared: `seed-id.sh` is copied into the
 image as `dsh-sandbox-seed-id`, called by both Dockerfiles.
 
-`node deploy/sandbox/sandbox.mjs lifecycle` drives the four acceptance
-criteria end to end, without a browser:
+`node deploy/sandbox/sandbox.mjs lifecycle` drives the four T4 acceptance
+criteria plus the T6 token-rotation check end to end, without a browser:
 
 | Phase | What it does |
 | --- | --- |
@@ -174,6 +175,7 @@ criteria end to end, without a browser:
 | Restart | disables `sandbox-host`, checks the patch file (owner 1000:1000), restarts the container, and asserts the row is still disabled and the patch bytes are unchanged |
 | Seed refresh | builds the upgrade image, asserts its fingerprint differs, recreates the container on it, asserts a backup was added (at most three), the patch bytes and disabled row survived, and `sandbox-extra` appeared enabled; toggles it off and on |
 | Stale patch | appends `{ id: removed-row, disabled: true }` to the live patch file, restarts, asserts the `not found` warning, a working list/toggle, and that no removed row is listed |
+| Token rotation | writes audit records under token A, recreates with token B, asserts A is 401 and B is 200, the old records survive byte-for-byte, new actors fingerprint B, then recreates with an empty token and asserts the admin API is 503 while login still works |
 
 The check uses only `GET /api/admin/plugins` and
 `POST /api/admin/plugins/toggle`; the fourth bundle is installed at image build
@@ -228,8 +230,9 @@ node deploy/sandbox/sandbox.mjs smoke
 # With DSH_PLUGIN_ADMIN_TOKEN exported, smoke also checks the 200 path;
 # without it, smoke checks that the admin API answers 503 and DSH still starts.
 
-# T4 seed-lifecycle check: clean start, restart, seed refresh on an upgraded
-# image, stale patch entry. Destroys the volume and starts from the base image.
+# T4 seed lifecycle plus T6 token rotation: clean start, restart, seed refresh
+# on an upgraded image, stale patch entry, then token A -> B -> empty. Destroys
+# the volume and starts from the base image.
 node deploy/sandbox/sandbox.mjs lifecycle
 
 # Full clean-room check: run the offline suites, destroy, build/start, smoke,
@@ -296,7 +299,7 @@ the shared `dsh.log`, and drives Chromium with `playwright-core`:
    profile has HMR), the other two rows stay enabled, an identical repeat
    returns `changed: false`, and re-enabling restores all three. Rejections
    (missing `enabled`, unknown `entryId`, wrong and missing token) are checked.
-   The smoke then reads `/dsh-home/plugin-admin-audit.jsonl` and asserts one
+   The smoke then reads the latest `/dsh-home/logs/plugin-admin-audit-*.jsonl` and asserts one
    complete, ordered record per accepted toggle (including
    `restartReason: null`), with no token anywhere in the file or the DSH log.
 8. Client sync (T5): once the **Sandbox** panel is open, the API disables the
@@ -403,9 +406,11 @@ image contract:
   still exposes only a loopback port.
 - **Toggles are audited, reads are not.** Only accepted toggles append to the
   JSONL audit file; list calls and rejected requests are not recorded.
-- **The audit log is a host file, not the DSH log.** It lives in `$DSH_HOME`
-  (or `DSH_PLUGIN_ADMIN_AUDIT_LOG`) and survives container restarts on the
-  named volume; the smoke reads it through the read-only mount.
+- **The audit log is a host file, not the DSH log.** It lives in
+  `$DSH_HOME/logs` (or `DSH_PLUGIN_ADMIN_AUDIT_LOG`), one file per UTC day,
+  and survives container restarts on the named volume; the smoke reads the
+  latest file through the read-only mount. Pruning old daily files is an
+  operator policy.
 - **Onboarding is manual for humans.** The smoke dismisses the preview and
   get-started dialogs; a human must do the same on first visit.
 - **The seed refresh is image-sized, not production-sized.** It keeps the patch
@@ -465,5 +470,6 @@ image contract:
 | T5: the native plugin page and the API agree on the same row | smoke step 9 (when `DSH_PLUGIN_ADMIN_TOKEN` is configured) |
 | T5: no production host is accessed | only the local compose project, loopback port, and test volume are used |
 | Docs cover prerequisites, start/stop commands, known limits | this README |
+| T6: rotation rejects the old token, keeps the audit trail, and an empty token returns 503 without stopping DSH | `lifecycle` token-rotation phase |
 | T6 acceptance evidence for T2-T5, token, and audit | `docs/acceptance/plugin-admin-t6.md` |
 | Production integration, verification, and rollback steps | `docs/runbooks/plugin-admin-production.md` |

@@ -6,17 +6,24 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 export const AUDIT_LOG_ENV = 'DSH_PLUGIN_ADMIN_AUDIT_LOG'
-const DEFAULT_FILE = 'plugin-admin-audit.jsonl'
+const DEFAULT_DIR = 'logs'
+const DEFAULT_PREFIX = 'plugin-admin-audit'
 
-/** Resolve the audit log path: an explicit override wins, then DSH_HOME, then HOME. */
-export function resolveAuditFile(env) {
+/**
+ * Resolve the audit log path: an explicit override wins; otherwise the default
+ * is a per-UTC-day file under DSH_HOME/logs (or HOME/logs when DSH_HOME is
+ * unset), as required by the v1 spec.
+ */
+export function resolveAuditFile(env, date = new Date()) {
   const explicit = env[AUDIT_LOG_ENV]
   if (typeof explicit === 'string' && explicit.trim() !== '') return explicit.trim()
 
   const home = env.DSH_HOME
-  if (typeof home === 'string' && home.trim() !== '') return join(home.trim(), DEFAULT_FILE)
-
-  return join(homedir(), DEFAULT_FILE)
+  const directory = join(
+    typeof home === 'string' && home.trim() !== '' ? home.trim() : homedir(),
+    DEFAULT_DIR,
+  )
+  return join(directory, `${DEFAULT_PREFIX}-${date.toISOString().slice(0, 10)}.jsonl`)
 }
 
 /** Identify an authenticated actor without retaining the token itself. */
@@ -52,21 +59,28 @@ export function toggleRecord({
 /**
  * Serialized best-effort append. Writes are chained so records keep request
  * order, and a failed write never poisons the writes that follow it.
+ *
+ * `file` may be a path or a function of the append time. The function form is
+ * what makes the default per-day file roll over without a restart.
  */
-export function createAuditLog({ file }) {
+export function createAuditLog({ file, now = () => new Date() }) {
   let chain = Promise.resolve()
-  let directoryReady = false
+  const preparedDirectories = new Set()
+  const fileFor = typeof file === 'function' ? file : () => file
 
   return {
     append(record) {
-      const entry = { time: new Date().toISOString(), ...record }
+      const at = now()
+      const entry = { time: at.toISOString(), ...record }
       const line = `${JSON.stringify(entry)}\n`
       const write = chain.then(async () => {
-        if (!directoryReady) {
-          await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-          directoryReady = true
+        const target = fileFor(at)
+        const directory = dirname(target)
+        if (!preparedDirectories.has(directory)) {
+          await mkdir(directory, { recursive: true, mode: 0o700 })
+          preparedDirectories.add(directory)
         }
-        await appendFile(file, line, { encoding: 'utf8', mode: 0o600 })
+        await appendFile(target, line, { encoding: 'utf8', mode: 0o600 })
       })
       chain = write.catch(() => {})
       return write

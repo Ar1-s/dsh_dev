@@ -89,10 +89,28 @@ test('the sandbox CLI exposes the lifecycle command', async () => {
   assert.doesNotMatch(cli, /process\.exitCode = result\.status/)
 })
 
+test('the lifecycle rotation phase checks token cutoff and audit continuity', async () => {
+  const lifecycle = await read('lifecycle.mjs')
+  for (const marker of [
+    'phase 5/5',
+    'token rotation',
+    'INITIAL_TOKEN',
+    'actorFor(INITIAL_TOKEN)',
+    'notEqual(actorB, actorA,',
+    "adminToken = ''",
+    '503',
+  ]) {
+    assert.ok(lifecycle.includes(marker), `lifecycle.mjs must cover ${marker}`)
+  }
+  assert.match(lifecycle, /phase 5\/5: token rotation fails closed/)
+  assert.match(lifecycle, /audit records written before the recreate must survive unchanged/)
+})
+
 test('the verify command runs the offline suites before the clean-room checks', async () => {
   const cli = await read('sandbox.mjs')
-  assert.match(cli, /case 'verify':\n    runOfflineTests\(\)\n    down\(\)/)
+  assert.match(cli, /case 'verify':\s+runOfflineTests\(\)\s+down\(\)/)
+  assert.match(cli, /resolve\(HERE, 'test'\)/)
+  assert.match(cli, /resolve\(REPO, 'plugins', 'dsh-plugin-admin', 'test'\)/)
   assert.match(cli, /\['--test', \.\.\.files\]/)
   assert.match(cli, /offline test suite failed with exit code/)
-  assert.match(cli, /dsh-plugin-admin/)
 })

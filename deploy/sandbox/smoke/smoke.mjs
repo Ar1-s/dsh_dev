@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 
 const LOG_PATH = process.env.DSH_LOG ?? '/dsh-home/dsh.log'
-// DSH_HOME is the mounted test volume; the plugin writes its audit log there.
-const AUDIT_PATH = process.env.DSH_AUDIT_LOG ?? '/dsh-home/plugin-admin-audit.jsonl'
+// DSH_HOME is the mounted test volume; the plugin writes one audit file per
+// UTC day under DSH_HOME/logs. An explicit path is still accepted for probes.
+const AUDIT_DIR = process.env.DSH_AUDIT_DIR ?? '/dsh-home/logs'
+const AUDIT_PATH = process.env.DSH_AUDIT_LOG
 const LOGIN_TIMEOUT_MS = Number(process.env.DSH_LOGIN_TIMEOUT_MS ?? 90000)
 const ARTIFACTS_DIR = process.env.DSH_SMOKE_ARTIFACTS ?? '/artifacts'
 const PACKAGES = ['@local/sandbox-ui', '@local/sandbox-host', '@local/sandbox-worker']
@@ -29,6 +32,18 @@ async function readLog() {
   } catch {
     return ''
   }
+}
+
+async function readAudit() {
+  if (AUDIT_PATH) {
+    return readFile(AUDIT_PATH, 'utf8').catch(() => '')
+  }
+  const names = await readdir(AUDIT_DIR).catch(() => [])
+  const files = names
+    .filter((name) => /^plugin-admin-audit-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
+    .sort()
+  if (files.length === 0) return ''
+  return readFile(join(AUDIT_DIR, files.at(-1)), 'utf8').catch(() => '')
 }
 
 async function waitForLoginUrl() {
@@ -569,8 +584,8 @@ async function assertAdminToggle(page) {
   })
   assert.equal(noToken.status, 401, 'a missing X-Admin-Token must be 401')
 
-  const auditRaw = await readFile(AUDIT_PATH, 'utf8').catch(() => '')
-  assert.ok(auditRaw.length > 0, `expected an audit log at ${AUDIT_PATH}`)
+  const auditRaw = await readAudit()
+  assert.ok(auditRaw.length > 0, `expected an audit log under ${AUDIT_PATH ?? AUDIT_DIR}`)
   const records = auditRaw
     .split('\n')
     .filter((line) => line.trim().length > 0)

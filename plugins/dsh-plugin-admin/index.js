@@ -8,7 +8,7 @@ export function apply(ctx) {
   const handler = createAdminFetchHandler({
     pluginManager: ctx.pluginManager,
     env: process.env,
-    audit: createAuditLog({ file: resolveAuditFile(process.env) }),
+    audit: createAuditLog({ file: (at) => resolveAuditFile(process.env, at) }),
   })
 
   ctx.effect(

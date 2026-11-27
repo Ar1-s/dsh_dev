@@ -59,7 +59,8 @@ test('the admin plugin exposes a buffered POST toggle route', async () => {
   )
 
   const audit = await readFile(join(PLUGIN_DIR, 'src', 'audit.js'), 'utf8')
-  assert.ok(audit.includes('plugin-admin-audit.jsonl'), 'the audit log has a default file name')
+  assert.ok(audit.includes("DEFAULT_PREFIX = 'plugin-admin-audit'"), 'the audit log has a default file prefix')
+  assert.ok(audit.includes("DEFAULT_DIR = 'logs'"), 'the default audit directory is DSH_HOME/logs')
   assert.ok(audit.includes('DSH_PLUGIN_ADMIN_AUDIT_LOG'), 'the audit log path is configurable')
 })
 

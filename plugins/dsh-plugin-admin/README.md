@@ -28,7 +28,7 @@ must satisfy **both** layers:
 | Environment variable | Meaning |
 | --- | --- |
 | `DSH_PLUGIN_ADMIN_TOKEN` | Administrator token. At least 32 characters after trimming. |
-| `DSH_PLUGIN_ADMIN_AUDIT_LOG` | Optional absolute path for the JSONL audit file. Defaults to `plugin-admin-audit.jsonl` under `$DSH_HOME` (or the home directory when `DSH_HOME` is unset). |
+| `DSH_PLUGIN_ADMIN_AUDIT_LOG` | Optional absolute path for the JSONL audit file. Defaults to `$DSH_HOME/logs/plugin-admin-audit-<UTC date>.jsonl` (or `$HOME/logs/...` when `DSH_HOME` is unset); one file per UTC day. |
 
 The token is read at request time, so a restart is not needed for a test to
 observe configuration changes. If the variable is missing, empty, not a string,
@@ -236,7 +236,7 @@ bundle/enabled/q filters and their 400 cases, ambiguous bundle ownership, the
 full toggle matrix (malformed bodies, unknown ids, read-only rows, native
 failure pass-through, idempotent repeats, sibling isolation, and the guarantee
 that bundle-level/install operations are never called), the audit record shape
-and ordering, the default audit path under `$DSH_HOME`, and the guarantee that
+and ordering, the default daily audit path under `$DSH_HOME/logs`, and the guarantee that
 the token never appears in a response, the audit file, or a console log.
 
 The live path is exercised by `deploy/sandbox/smoke`, which logs in through the

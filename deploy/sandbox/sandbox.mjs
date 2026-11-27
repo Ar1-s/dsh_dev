@@ -139,7 +139,7 @@ function usage() {
 Commands:
   up        Build the image, start the isolated sandbox, wait for health, and print the login URL
   smoke     Start the sandbox and run the Chromium smoke test
-  lifecycle Run the T4 seed-lifecycle check: restart, seed refresh, new bundle, stale patch
+  lifecycle Run the T4 seed lifecycle plus the T6 token-rotation check
   verify    Run the offline suites, destroy, start clean, run smoke, collect, run lifecycle, destroy
   down      Remove the sandbox containers, network, and test volume
   logs      Print the last 200 DSH log lines (--follow to stream)

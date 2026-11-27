@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply } from '../index.js'
+import { createAuditLog, resolveAuditFile } from '../src/audit.js'
 
 const TOKEN = 't'.repeat(48)
 
@@ -152,8 +153,8 @@ async function listToken(token = TOKEN, path = '/api/admin/plugins') {
 let auditDir
 
 beforeEach(async () => {
-  // The suite must not inherit a token exported by the caller (the sandbox
-  // verify command passes one to the smoke container).
+  // The suite must not inherit a token exported by the caller: the sandbox
+  // verify command passes its environment to this process as well as to smoke.
   delete process.env.DSH_PLUGIN_ADMIN_TOKEN
   auditDir = await mkdtemp(join(tmpdir(), 'plugin-admin-audit-'))
   process.env.DSH_PLUGIN_ADMIN_AUDIT_LOG = join(auditDir, 'audit.jsonl')
@@ -826,7 +827,7 @@ test('does not audit rejected requests', async () => {
   await assert.rejects(readFile(process.env.DSH_PLUGIN_ADMIN_AUDIT_LOG, 'utf8'))
 })
 
-test('defaults the audit log to DSH_HOME', async () => {
+test('defaults the audit log to a daily file under DSH_HOME/logs', async () => {
   process.env.DSH_PLUGIN_ADMIN_TOKEN = TOKEN
   process.env.DSH_HOME = auditDir
   delete process.env.DSH_PLUGIN_ADMIN_AUDIT_LOG
@@ -835,8 +836,33 @@ test('defaults the audit log to DSH_HOME', async () => {
 
   await callToggle(toggleRequest(TOKEN))
 
-  const records = auditLines(await readFile(join(auditDir, 'plugin-admin-audit.jsonl'), 'utf8'))
+  const files = await readdir(join(auditDir, 'logs'))
+  assert.equal(files.length, 1)
+  assert.match(files[0], /^plugin-admin-audit-\d{4}-\d{2}-\d{2}\.jsonl$/)
+  const records = auditLines(await readFile(join(auditDir, 'logs', files[0]), 'utf8'))
   assert.equal(records.length, 1)
+})
+
+test('rolls the default audit file at the UTC day boundary', async () => {
+  const home = join(auditDir, 'rotating')
+  let clock = new Date('2026-11-27T23:59:59.000Z')
+  const audit = createAuditLog({
+    file: (at) => resolveAuditFile({ DSH_HOME: home }, at),
+    now: () => clock,
+  })
+
+  await audit.append({ event: 'toggle', entryId: 'before-midnight' })
+  clock = new Date('2026-11-28T00:00:01.000Z')
+  await audit.append({ event: 'toggle', entryId: 'after-midnight' })
+
+  const first = auditLines(
+    await readFile(join(home, 'logs', 'plugin-admin-audit-2026-11-27.jsonl'), 'utf8'),
+  )
+  const second = auditLines(
+    await readFile(join(home, 'logs', 'plugin-admin-audit-2026-11-28.jsonl'), 'utf8'),
+  )
+  assert.deepEqual(first.map((record) => record.entryId), ['before-midnight'])
+  assert.deepEqual(second.map((record) => record.entryId), ['after-midnight'])
 })
 
 test('keeps serving the native result when the audit log cannot be written', async () => {

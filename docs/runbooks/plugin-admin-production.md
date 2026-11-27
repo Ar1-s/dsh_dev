@@ -211,11 +211,11 @@ the change record or chat. Use a protected cookie jar.
    ```sh
    curl --cacert /etc/ssl/certs/dsh-root.crt -sS -b /tmp/dsh.cookies \
      -H "X-Admin-Token: $TOKEN" https://dsh.lan/api/admin/plugins \
-     | jq '{protocol, rows: [.rows[] | {entryId, moduleName, enabled, readOnlyReason}]}'
+     | jq '{protocol, plugins: [.plugins[] | {entryId, moduleName, enabled, readOnlyReason}]}'
    ```
 
-   Require `protocol: 1`, the file-bridge and laser-report rows, and the admin
-   row. The admin row belongs to `@local/dsh-plugin-admin`; do not toggle it.
+   Require `protocol: 1`, a non-empty `plugins` array with the file-bridge and
+   laser-report rows, and the admin row. The admin row belongs to `@local/dsh-plugin-admin`; do not toggle it.
    `readOnlyReason` rows are not togglable.
 
 3. Negative checks (same cookie; safe):
@@ -249,8 +249,8 @@ the change record or chat. Use a protected cookie jar.
 5. Audit:
 
    ```sh
-   docker compose exec -T dsh stat -c "%a %u:%g" /data/dsh-home/plugin-admin-audit.jsonl
-   docker compose exec -T dsh tail -n 1 /data/dsh-home/plugin-admin-audit.jsonl | jq .
+   docker compose exec -T dsh sh -c 'f=$(ls -1t /data/dsh-home/logs/plugin-admin-audit-*.jsonl | head -1); stat -c "%a %u:%g" "$f"'
+   docker compose exec -T dsh sh -c 'f=$(ls -1t /data/dsh-home/logs/plugin-admin-audit-*.jsonl | head -1); tail -n 1 "$f"' | jq .
    ```
 
    Require mode `600`, uid:gid `1000:1000`, valid JSONL, one record per

@@ -39,16 +39,18 @@ sandbox verify passed; logs collected and all sandbox resources were removed
 
 `verify` intentionally leaves the container, network, and volume in place when
 a step fails, so the failure can be inspected; run
-`node deploy/sandbox/sandbox.mjs down` afterwards.
+`node deploy/sandbox/sandbox.mjs down` afterwards. The green run summarized in
+section 2 exported a token, so the authorized smoke path and the rotation phase
+both ran.
 
 ## 2. Result summary
 
 | Check | Evidence | Result |
 | --- | --- | --- |
-| Offline contract suites | `node --test ...`: 63 tests, 63 pass, 0 fail | PASS |
-| Clean-room run in one command | `sandbox.mjs verify`; final success line above | PASS |
-| Token generation/injection/rotation/failure-close | live procedure in section 4 | PASS |
-| Audit location/format/retention | live procedure in section 5 | PASS |
+| Offline contract suites | `node --test ...`: 65 tests, 65 pass, 0 fail | PASS |
+| Clean-room run in one command | `sandbox.mjs verify` (token exported); final success line above | PASS |
+| Token generation/injection/rotation/failure-close | `lifecycle` phase 5, executed inside `verify`; section 4 | PASS |
+| Audit location/format/retention | `lifecycle` phase 5; smoke step 7; section 5 | PASS |
 | T2 admin API | offline `api.test.mjs`; smoke step 6 | PASS |
 | T3 single-row toggle + audit | offline `api.test.mjs`; smoke step 7 | PASS |
 | T4 seed lifecycle | `sandbox.mjs lifecycle` (part of `verify`); offline `lifecycle.test.mjs` | PASS |
@@ -59,7 +61,7 @@ a step fails, so the failure can be inspected; run
 
 | Criterion | Where satisfied | Status |
 | --- | --- | --- |
-| A clean sandbox starts with one command and the full suite is green | `sandbox.mjs verify` now runs the offline suites first, then the clean-room smoke and lifecycle. Section 2 records the green run. | PASS |
+| A clean sandbox starts with one command and the full suite is green | `sandbox.mjs verify` now runs the offline suites first, then the clean-room smoke and lifecycle. Section 2 records the green run. Export a token for the authorized smoke path; without one the offline suite still covers authorization and the smoke checks the 503 path. | PASS |
 | The acceptance report covers the T2-T5 acceptance items and failure scenarios | Sections 4-7 and the contract tests listed there | PASS |
 | The production integration runbook is executable and contains verification and rollback | `docs/runbooks/plugin-admin-production.md` | PASS (documented; execution belongs to the production change) |
 | #15 records implementation status and known limitations, and stays open | #15 body update; section 7 is the source text | PASS |
@@ -74,21 +76,24 @@ a step fails, so the failure can be inspected; run
 - Wrong or missing `X-Admin-Token`: `401` with `error.code = "admin-token-invalid"`; covered by two offline tests, smoke step 6, and the live rotation step below.
 - The token never appears in a response body, the DSH log, or the audit file. The offline suite asserts the response/log path, and smoke step 7 greps the audit file and DSH log.
 
-### 4.2 Rotation (live, executed)
+### 4.2 Rotation (automated in `verify`)
 
-The sandbox Compose stack was driven through a token rotation on 2026-11-27. Token values were random per run and are not recorded here; only fingerprints are:
+`deploy/sandbox/lifecycle.mjs` phase 5 runs the rotation after the four seed
+phases, so it is part of `node deploy/sandbox/sandbox.mjs verify`:
 
-| Step | Observed |
+| Step | Assertion |
 | --- | --- |
-| Start clean with 48-hex token A | login succeeded; `GET /api/admin/plugins` returned `200` with `protocol: 1` |
-| Toggle `include:sandbox-ui` off and on | accepted; audit record actor = first 16 hex of SHA-256(A) |
-| Recreate the container with 48-hex token B | old A answered `401`; new B answered `200` |
-| Read the audit file after the recreate | 2 records written under A were still present, file mode `0600`, owner `node:node` |
-| Toggle `include:sandbox-host` off and on under B | 4 records total; the two old records kept actor(A), the new records used actor(B) |
-| Recreate with an empty token | DSH login still worked; admin routes returned `503 admin-token-unconfigured` |
-| `down -v` | container, network, and volume removed |
+| Write audit records under token A | both accepted toggles add a record; the actor equals `sha256(A).slice(0, 16)`; the daily file is `600 node:node` |
+| Recreate the container with token B | old A answers `401`; new B answers `200` with `protocol: 1` |
+| Read the audit records after the recreate | every record written before the recreate is still present and unchanged |
+| Toggle under token B | new records carry `sha256(B).slice(0, 16)`, which differs from the A actor |
+| Recreate with an empty token | DSH login still works; the admin list answers `503` |
+| Teardown | the phase ends with `down -v`; no token or audit file is left behind |
 
-Invariant: `actor = sha256(token).hex.slice(0, 16)`; the actor changes across rotation while old records stay readable. The rotation path is container recreate, so plan it as a short maintenance-window action; there is no dual-token overlap (section 7).
+Token values are random per run and are not recorded; the phase asserts the
+fingerprints and the status transitions instead. The rotation path is a
+container recreate, so plan it as a short maintenance-window action; there is
+no dual-token overlap (section 7).
 
 ### 4.3 Failure-close behavior
 
@@ -100,9 +105,9 @@ Invariant: `actor = sha256(token).hex.slice(0, 16)`; the actor changes across ro
 
 ### 5.1 Location
 
-- Default: `$DSH_HOME/plugin-admin-audit.jsonl`. In the sandbox this is `/data/dsh-home/plugin-admin-audit.jsonl` on the named volume `dsh-sandbox-dsh-home`; smoke reads it through a read-only mount.
-- Override: `DSH_PLUGIN_ADMIN_AUDIT_LOG` (absolute path). If `DSH_HOME` is unset, the plugin falls back to `$HOME`.
-- The parent directory is created with mode `0700`; the file is created with mode `0600`. The live run observed `600 node:node`.
+- Default: `$DSH_HOME/logs/plugin-admin-audit-YYYY-MM-DD.jsonl`, where the date is the UTC day of the record. In the sandbox this is `/data/dsh-home/logs/plugin-admin-audit-YYYY-MM-DD.jsonl` on the named volume `dsh-sandbox-dsh-home`; smoke reads the latest file through a read-only mount.
+- Override: `DSH_PLUGIN_ADMIN_AUDIT_LOG` (absolute path, one file). If `DSH_HOME` is unset, the plugin falls back to `$HOME/logs`.
+- The plugin creates the `logs` directory with mode `0700` when it is missing and the file with mode `0600`. It does not change the mode of an existing `DSH_HOME`. Lifecycle phase 5 asserts that the daily file is `600 node:node`.
 
 ### 5.2 Format
 
@@ -125,7 +130,7 @@ No token value is stored. Reads and rejected requests are not audited. Writes ar
 
 ### 5.3 Retention
 
-The plugin does not rotate or delete the file; retention is an operator policy (backup and retention are covered by the runbook and spec §11.5). The live rotation check proved the file survives a container recreate because it lives on the named volume; the file was parsed as JSONL after the recreate and all records remained valid.
+The plugin starts a new file at each UTC day boundary and does not prune old daily files; retention is an operator policy (backup and retention are covered by the runbook and spec §11.5). Phase 5 proved the files survive a container recreate because they live on the named volume, and the pre-recreate records were parsed as JSONL and compared unchanged after the recreate.
 
 ## 6. T2-T5 acceptance and failure scenarios
 
@@ -195,7 +200,7 @@ Smoke steps 8-9 assert:
 
 1. **No chat session is created.** The sandbox profile has no workspace and no model credentials. Clicking "new session" stops at "无法创建默认工作区，请通过'选择工作区'选择文件夹" because the container root is read-only and the sandbox Compose file mounts no workspace volume at `/data/workspaces/main`; even with a workspace, no model credential exists, so a real conversation cannot complete. T5 therefore uses "no page reload + unchanged browser storage + working shell" as the session-preservation proxy. A real session-level acceptance needs a provisioned workspace and credentials, and is **not covered** here.
 2. **Only the HMR path is browser-tested.** The sandbox web profile has HMR, so toggles report `applied`. The `restart-required` branch is covered by the offline no-hmr test; a no-HMR browser profile is not built.
-3. **Audit retention is an operator policy.** The plugin only appends. There is no rotation, compression, off-host shipping, fsync, or tamper-evident chain; a failed append is swallowed. Backups and retention must come from the deployment (spec §11.5). The sandbox volume is disposable.
+3. **Audit retention is an operator policy.** The plugin starts one file per UTC day but does not prune older files. There is no compression, off-host shipping, fsync, or tamper-evident chain; a failed append is swallowed. Backups and retention must come from the deployment (spec §11.5). The sandbox volume is disposable.
 4. **Token rotation is a restart, not a hot swap.** The token is read from the environment per request, but changing the environment requires recreate. There is no dual-token grace period, so rotation is a short downtime action. In the sandbox the token is a Compose environment value; production should source it from a secret store, not a committed file.
 5. **No TLS, Caddy, or public ingress in T1-T5.** The sandbox publishes a loopback port only. Login, Caddy, and the production network path are outside this acceptance; the runbook lists them as production preconditions.
 6. **The sandbox is not the production image.** DSH is pinned to 0.2.2-rc.5; the sandbox image differs from spec §5.2 in build context, seed fingerprint input, bulk npm script approval, and the upgrade fixture layer. Production build steps, `BUILD_REVISION`, `versions.lock`, and the plaintext guard are not executed here.
@@ -203,12 +208,13 @@ Smoke steps 8-9 assert:
 8. **No load, multi-user, or adversarial security testing.** The API assumes a single owner and a trusted intranet; `readOnlyReason` rows are respected but not attacked.
 9. **The T2-T4 contract is mostly source-level.** The offline tests drive the plugin with stub plugin managers; the smoke and lifecycle runs are the system-level evidence. There is no fault injection for a mid-toggle host crash, and no test for a partially written profile.
 10. **`verify` leaves resources behind on failure by design.** This aids diagnosis but means a failed run is not automatically cleaned up; the operator runs `down`.
+11. **Terminal, subprocess, PTY, and upload surfaces are not smoke-tested.** The T1-T5 sandbox exercises plugin rows, the admin API, the client shell, and seed refresh; it does not drive a terminal session or a subprocess/PTY. Those surfaces were outside the T2-T5 acceptance and are not claimed here; the README deviation points at this item.
 
 ## 8. Evidence index
 
 - `deploy/sandbox/artifacts/sandbox-plugins.png`, `sandbox-ui.png`: successful screenshots written by smoke (ignored by git).
 - `deploy/sandbox/sandbox.log`: logs collected by the `verify` run (ignored by git).
-- `.cache/t6-verify.log`, `.cache/t6-live-check.log`: raw local transcripts for the runs summarized here (ignored by git).
+- `.cache/t6-verify.out.log`: raw transcript of the green `verify` run summarized here (ignored by git). The rotation check is part of `lifecycle`, not a separate local script.
 - `plugins/dsh-plugin-admin/test/api.test.mjs`: T2/T3 contract and failure matrix.
 - `deploy/sandbox/test/*.test.mjs`: sandbox wiring, fixtures, entrypoint/seed contract, CLI.
 - `deploy/sandbox/smoke/smoke.mjs`: browser evidence for T2-T5 (assertions summarized in `deploy/sandbox/README.md`).

@@ -9,7 +9,10 @@
  *      fingerprint; the entrypoint replaces the profile, keeps the user patch,
  *      keeps the toggled state, and the new bundle shows up automatically;
  *   4. stale patch: an entry pointing at a removed row warns but does not block
- *      startup, the plugin list, or further toggles.
+ *      startup, the plugin list, or further toggles;
+ *   5. token rotation: a recreate with a new token rejects the old token, keeps
+ *      the audit trail, and an empty token closes the admin API without
+ *      stopping DSH or login.
  *
  * It only uses the admin API's row endpoints. Bundle and install APIs are not
  * involved: the fourth bundle is installed at image build time, exactly like a
@@ -17,7 +20,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +35,8 @@ const BASE_TAG = process.env.SANDBOX_IMAGE_TAG ?? '0.2.2-rc.5'
 const UPGRADE_TAG = `${BASE_TAG}-upgrade`
 const CONTAINER = 'dsh-sandbox-dsh'
 const PROFILE = '/data/dsh-home/profiles/web'
-const ADMIN_TOKEN = randomBytes(24).toString('hex')
+const INITIAL_TOKEN = randomBytes(24).toString('hex')
+let adminToken = INITIAL_TOKEN
 
 const FIXTURES = ['sandbox-ui', 'sandbox-host', 'sandbox-worker']
 const EXTRA = 'sandbox-extra'
@@ -73,7 +77,7 @@ function docker(args, { capture = false, env = process.env } = {}) {
 function compose(args, { capture = false, tag = BASE_TAG } = {}) {
   return docker(['compose', '-f', COMPOSE_FILE, ...args], {
     capture,
-    env: { ...process.env, DSH_PLUGIN_ADMIN_TOKEN: ADMIN_TOKEN, SANDBOX_IMAGE_TAG: tag },
+    env: { ...process.env, DSH_PLUGIN_ADMIN_TOKEN: adminToken, SANDBOX_IMAGE_TAG: tag },
   })
 }
 
@@ -135,7 +139,7 @@ async function adminRequest(path, { method = 'GET', body } = {}) {
     method,
     headers: {
       cookie,
-      'x-admin-token': ADMIN_TOKEN,
+      'x-admin-token': adminToken,
       ...(body ? { 'content-type': 'application/json' } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -177,6 +181,28 @@ async function toggle(entryId, enabled) {
   return payload
 }
 
+const AUDIT_GLOB = '/data/dsh-home/logs/plugin-admin-audit-*.jsonl'
+
+function readAuditRecords() {
+  const output = docker(
+    ['exec', CONTAINER, 'sh', '-c', `cat ${AUDIT_GLOB} 2>/dev/null || true`],
+    { capture: true },
+  )
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+}
+
+async function adminStatus(path, token) {
+  const url = `${ORIGIN}/api/admin/plugins${path}`
+  const response = await fetchWithRetry(url, {
+    headers: { cookie, 'x-admin-token': token },
+  })
+  return response.status
+}
+
 function readProfileFile(relativePath) {
   return docker(['exec', CONTAINER, 'cat', `${PROFILE}/${relativePath}`], { capture: true })
 }
@@ -196,6 +222,14 @@ function readPatch() {
 
 function fileOwner(path) {
   return docker(['exec', CONTAINER, 'stat', '-c', '%u:%g', path], { capture: true })
+}
+
+function auditFileMode() {
+  const output = docker(
+    ['exec', CONTAINER, 'sh', '-c', 'f=$(ls -1t /data/dsh-home/logs/plugin-admin-audit-*.jsonl | head -1); stat -c "%a %U:%G" "$f"'],
+    { capture: true },
+  )
+  return output
 }
 
 function backupDirs() {
@@ -226,7 +260,7 @@ async function waitHealthy(timeoutMs = 120000) {
 }
 
 async function phaseCleanStart() {
-  step('phase 1/4: clean start initializes the volume from the image seed')
+  step('phase 1/5: clean start initializes the volume from the image seed')
   compose(['down', '-v', '--remove-orphans'], { capture: true })
   compose(['up', '-d', '--build', '--wait'])
   const ids = seedIds()
@@ -243,7 +277,7 @@ async function phaseCleanStart() {
 }
 
 async function phaseRestart(baseIds) {
-  step('phase 2/4: a container restart keeps the toggled state')
+  step('phase 2/5: a container restart keeps the toggled state')
   const off = await toggle(entryIdFor('sandbox-host'), false)
   assert.equal(off.changed, true, 'disabling sandbox-host must change its state')
   const patch = readPatch()
@@ -267,7 +301,7 @@ async function phaseRestart(baseIds) {
 }
 
 async function phaseSeedRefresh(savedPatch) {
-  step('phase 3/4: a seed change preserves state and discovers the new bundle')
+  step('phase 3/5: a seed change preserves state and discovers the new bundle')
   const backupsBefore = backupDirs().length
   const seedBefore = seedIds()
 
@@ -336,7 +370,7 @@ async function phaseSeedRefresh(savedPatch) {
 }
 
 async function phaseStalePatch() {
-  step('phase 4/4: a stale patch entry does not block startup or the list')
+  step('phase 4/5: a stale patch entry does not block startup or the list')
   // Add a real stale row to the existing flow-style patch sequence. The file
   // stays valid YAML; only the referenced row no longer exists.
   const patch = readPatch()
@@ -366,14 +400,73 @@ async function phaseStalePatch() {
   log('the stale entry warned but startup, the list, and toggles all still worked')
 }
 
+async function phaseTokenRotation() {
+  step('phase 5/5: token rotation fails closed and keeps the audit trail')
+  const actorFor = (token) =>
+    createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 16)
+  const beforeRotation = readAuditRecords()
+
+  await toggle(entryIdFor('sandbox-worker'), false)
+  await toggle(entryIdFor('sandbox-worker'), true)
+  const withTokenA = readAuditRecords()
+  assert.ok(
+    withTokenA.length >= beforeRotation.length + 2,
+    'both accepted toggles must add an audit record',
+  )
+  const actorA = withTokenA.at(-1).actor
+  assert.equal(actorA, actorFor(INITIAL_TOKEN), 'the audit actor must fingerprint the active token')
+  assert.equal(auditFileMode(), '600 node:node', 'the daily audit file must be private to the runtime user')
+
+  const tokenB = randomBytes(24).toString('hex')
+  adminToken = tokenB
+  compose(['up', '-d', '--no-build', '--force-recreate', '--wait'], { tag: UPGRADE_TAG })
+  await waitHealthy()
+  await login()
+
+  assert.equal(
+    await adminStatus('', INITIAL_TOKEN),
+    401,
+    'the old token must be rejected after recreate',
+  )
+  const rows = await adminRequest('')
+  assert.equal(rows.protocol, 1, 'the new token must reach the admin API')
+
+  const afterRecreate = readAuditRecords()
+  assert.deepEqual(
+    afterRecreate.slice(0, withTokenA.length),
+    withTokenA,
+    'audit records written before the recreate must survive unchanged',
+  )
+
+  await toggle(entryIdFor('sandbox-worker'), false)
+  await toggle(entryIdFor('sandbox-worker'), true)
+  const withTokenB = readAuditRecords()
+  const actorB = withTokenB.at(-1).actor
+  assert.equal(actorB, actorFor(tokenB), 'new records must fingerprint the new token')
+  assert.notEqual(actorB, actorA, 'the audit actor must change when the token rotates')
+  assert.ok(withTokenB.length >= withTokenA.length + 2)
+
+  adminToken = ''
+  compose(['up', '-d', '--no-build', '--force-recreate', '--wait'], { tag: UPGRADE_TAG })
+  await waitHealthy()
+  await login()
+  assert.equal(
+    await adminStatus('', tokenB),
+    503,
+    'an empty token must close the admin API',
+  )
+  log('old token 401, new token 200, audit survived, empty token 503 while login stayed up')
+}
+
 async function main() {
   log(`base image dsh-sandbox:${BASE_TAG}`)
   const baseIds = await phaseCleanStart()
   const savedPatch = await phaseRestart(baseIds)
   await phaseSeedRefresh(savedPatch)
   await phaseStalePatch()
+  await phaseTokenRotation()
   compose(['down', '-v', '--remove-orphans'], { capture: true })
-  log('PASS: T4 seed lifecycle (restart, seed refresh, new bundle, stale patch)')
+  log('PASS: T4 seed lifecycle and T6 token rotation (restart, seed refresh, new bundle, stale patch, rotation)')
 }
 
 main().catch((error) => {
