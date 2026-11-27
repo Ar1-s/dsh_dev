@@ -7,7 +7,12 @@ const LOG_PATH = process.env.DSH_LOG ?? '/dsh-home/dsh.log'
 const LOGIN_TIMEOUT_MS = Number(process.env.DSH_LOGIN_TIMEOUT_MS ?? 90000)
 const ARTIFACTS_DIR = process.env.DSH_SMOKE_ARTIFACTS ?? '/artifacts'
 const PACKAGES = ['@local/sandbox-ui', '@local/sandbox-host', '@local/sandbox-worker']
-const rowFor = (name) => name.split('/').at(-1)
+// DSH assigns loader entry ids as `include:<patch row id>`; setPluginEnabled
+// keys on the entry id while the profile patch row keeps the bare id.
+const rowIdFor = (name) => name.split('/').at(-1)
+const entryIdFor = (name) => `include:${rowIdFor(name)}`
+const ADMIN_TOKEN = (process.env.DSH_PLUGIN_ADMIN_TOKEN ?? '').trim()
+const ADMIN_CONFIGURED = ADMIN_TOKEN.length >= 32
 
 function log(...args) {
   console.log('[smoke]', ...args)
@@ -340,6 +345,122 @@ async function openSandboxPanel(page) {
   })
 }
 
+/** Call the admin API from the logged-in page so the browser cookie is attached. */
+async function adminFetch(page, options = {}) {
+  const token = options.token === undefined ? (ADMIN_CONFIGURED ? ADMIN_TOKEN : 'x'.repeat(32)) : options.token
+  const credentials = options.credentials ?? 'include'
+  const query = options.query ?? ''
+  return page.evaluate(
+    async ({ token, credentials, query }) => {
+      const headers = token === null ? {} : { 'X-Admin-Token': token }
+      const response = await fetch(`/api/admin/plugins${query}`, {
+        credentials,
+        headers,
+        cache: 'no-store',
+      })
+      let body = null
+      try {
+        body = await response.json()
+      } catch {
+        body = null
+      }
+      return { status: response.status, body }
+    },
+    { token, credentials, query },
+  )
+}
+
+// The black-box copy of the public contract in
+// plugins/dsh-plugin-admin/README.md. It stays independent from the plugin's
+// own tests on purpose: a contract change must be visible in both places.
+const ADMIN_FIELDS = [
+  'bundle',
+  'enabled',
+  'entryId',
+  'moduleName',
+  'name',
+  'patchId',
+  'readOnlyReason',
+]
+
+async function assertAdminApi(page) {
+  const probe = ADMIN_CONFIGURED ? ADMIN_TOKEN : 'x'.repeat(32)
+
+  const unauthenticated = await adminFetch(page, { token: probe, credentials: 'omit' })
+  assert.equal(
+    unauthenticated.status,
+    401,
+    'an unauthenticated admin request must be rejected by the /api carrier',
+  )
+
+  if (!ADMIN_CONFIGURED) {
+    const unconfigured = await adminFetch(page, { token: probe })
+    assert.equal(unconfigured.status, 503, 'a missing admin token must answer 503')
+    assert.equal(unconfigured.body?.error?.code, 'admin-token-unconfigured')
+    log('admin API unconfigured: 503 verified; DSH started normally')
+    return
+  }
+
+  const missing = await adminFetch(page, { token: null })
+  assert.equal(missing.status, 401, 'owner auth without X-Admin-Token must be 401')
+
+  const wrong = await adminFetch(page, { token: 'w'.repeat(32) })
+  assert.equal(wrong.status, 401, 'a wrong admin token must be 401')
+  assert.equal(wrong.body?.error?.code, 'admin-token-invalid')
+
+  const list = await adminFetch(page)
+  assert.equal(list.status, 200)
+  assert.equal(list.body?.ok, true)
+  assert.equal(list.body?.protocol, 1)
+  const rows = list.body?.plugins ?? []
+  assert.ok(rows.length >= PACKAGES.length, `expected at least ${PACKAGES.length} rows, got ${rows.length}`)
+  assert.ok(rows.every((row) => typeof row.bundle === 'string'), 'bundle is always a string')
+  const ids = rows.map((row) => row.entryId)
+  assert.deepEqual([...ids].sort(), ids, 'plugin rows must be sorted by entryId')
+  assert.ok(!JSON.stringify(list.body).includes(ADMIN_TOKEN), 'the list must not echo the token')
+  assert.ok(!(await readLog()).includes(ADMIN_TOKEN), 'the DSH log must not contain the token')
+
+  for (const name of PACKAGES) {
+    const entryId = entryIdFor(name)
+    const row = rows.find((candidate) => candidate.entryId === entryId)
+    assert.ok(row, `the admin list must include ${entryId}`)
+    assert.deepEqual(Object.keys(row).sort(), ADMIN_FIELDS)
+    assert.equal(row.moduleName, name)
+    assert.equal(typeof row.name, 'string')
+    assert.ok(row.name.length > 0)
+    assert.equal(row.bundle, name, `${entryId} must resolve to its own bundle`)
+    assert.equal(row.enabled, true, `${entryId} must be enabled when the smoke reaches this point`)
+    assert.equal(row.patchId, rowIdFor(name))
+    assert.equal(row.readOnlyReason, null)
+  }
+
+  const byBundle = await adminFetch(page, {
+    query: `?bundle=${encodeURIComponent('@local/sandbox-host')}`,
+  })
+  assert.deepEqual(byBundle.body?.plugins?.map((row) => row.entryId), [entryIdFor('@local/sandbox-host')])
+
+  const disabled = await adminFetch(page, { query: '?enabled=false' })
+  assert.ok(disabled.body?.plugins?.every((row) => row.enabled === false))
+  assert.ok(
+    !disabled.body?.plugins?.some((row) => PACKAGES.map(entryIdFor).includes(row.entryId)),
+    'no fixture row may be reported as disabled here',
+  )
+
+  const byModule = await adminFetch(page, { query: '?q=%40LOCAL%2FSANDBOX-WORKER' })
+  assert.deepEqual(byModule.body?.plugins?.map((row) => row.entryId), [entryIdFor('@local/sandbox-worker')])
+
+  const combined = await adminFetch(page, {
+    query: `?bundle=${encodeURIComponent('@local/sandbox-host')}&enabled=true`,
+  })
+  assert.deepEqual(combined.body?.plugins?.map((row) => row.entryId), [entryIdFor('@local/sandbox-host')])
+
+  const badQuery = await adminFetch(page, { query: '?enabled=maybe' })
+  assert.equal(badQuery.status, 400)
+  assert.equal(badQuery.body?.error?.code, 'invalid-query')
+
+  log('admin API verified: 401/400/200, fields, filters, ordering')
+}
+
 async function snapshot(page) {
   try {
     return await page.evaluate(() => ({
@@ -409,16 +530,16 @@ try {
 
   for (const name of PACKAGES) {
     await openPackage(page, name)
-    const row = await assertOneEnabledRow(page, name, rowFor(name))
+    const row = await assertOneEnabledRow(page, name, rowIdFor(name))
     log('row verified', name, row.id, row.state, row.checked)
     if (name !== '@local/sandbox-worker') {
       await clickRowSwitch(page)
-      await waitForRowState(page, rowFor(name), 'off')
+      await waitForRowState(page, rowIdFor(name), 'off')
       const offRows = await readRows(page)
       assert.equal(offRows[0]?.state, 'off', `${name} row should turn off`)
       assert.equal(offRows[0]?.checked, 'false', `${name} row switch should turn off`)
       await clickRowSwitch(page)
-      await waitForRowState(page, rowFor(name), 'on')
+      await waitForRowState(page, rowIdFor(name), 'on')
       const onRows = await readRows(page)
       assert.notEqual(onRows[0]?.state, 'off', `${name} row should turn back on`)
       assert.equal(onRows[0]?.checked, 'true', `${name} row switch should turn back on`)
@@ -430,6 +551,7 @@ try {
   await assertWorkerToggle(page)
   await waitForCards(page)
   await closeOnboarding(page)
+  await assertAdminApi(page)
   await mkdir(ARTIFACTS_DIR, { recursive: true })
   const pluginsShot = `${ARTIFACTS_DIR}/sandbox-plugins.png`
   await page.screenshot({ path: pluginsShot, fullPage: true })

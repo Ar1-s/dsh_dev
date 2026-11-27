@@ -1,0 +1,12 @@
+# The sandbox build context is the repository root, matching the production
+# layout in docs/specs/v1-intranet-server.md §5.2. Keep the context to the
+# files the image actually copies.
+.git
+.cache
+.prototype-worktrees
+.research-worktrees
+.shots
+deploy/sandbox/artifacts
+deploy/sandbox/sandbox.log
+**/node_modules
+**/__pycache__

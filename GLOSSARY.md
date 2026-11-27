@@ -15,3 +15,15 @@ _Avoid_: 前端, 客户端（单独使用时）
 **双端插件 (dual-half plugin)**:
 同一个包名、同一个版本里同时提供宿主半与浏览器半的插件；「一个包」只是打包/发布单位，两侧不共享内存，只经同源 HTTPS 通信。
 _Avoid_: 全栈插件, 前后端服务
+
+**插件行 (plugin row)**:
+profile patch 层里的一行可启停配置，其 `id` 即 patchId；DSH loader 载入后为它分配 entryId（形如 `include:<patchId>`）。管理接口以 entryId 为键，写回 profile 时用 patchId。
+_Avoid_: 插件条目, 开关项
+
+**只读原因 (readOnlyReason)**:
+插件行不可被管理接口启停的原因：`null` 表示可管理，`management-required` 表示受保护的核心行，`unaddressable` 表示找不到唯一对应的 profile 行。
+_Avoid_: 错误码, 权限
+
+**管理 token (admin token)**:
+管理员 HTTP API 的独立凭据，从 `DSH_PLUGIN_ADMIN_TOKEN` 读取，至少 32 字符；与 DSH owner 会话叠加校验，缺失时接口返回 503，不影响 DSH 启动。
+_Avoid_: API key, 密码

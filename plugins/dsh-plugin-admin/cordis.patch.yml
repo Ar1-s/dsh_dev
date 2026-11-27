@@ -1,0 +1,4 @@
+- insert:
+    - id: plugin-admin
+      name: '@local/dsh-plugin-admin'
+      config: {}

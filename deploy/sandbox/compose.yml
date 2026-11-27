@@ -8,7 +8,8 @@ name: dsh-sandbox
 services:
   dsh:
     build:
-      context: .
+      context: ../..
+      dockerfile: deploy/sandbox/Dockerfile
       args:
         NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
     image: dsh-sandbox:0.2.2-rc.5
@@ -18,6 +19,9 @@ services:
       DSH_HOME: /data/dsh-home
       HOME: /data/dsh-home
       TMPDIR: /tmp
+      # Empty by default: the T2 admin API answers 503 and DSH still starts.
+      # Set a 32+ character value here or in the invoking shell to exercise it.
+      DSH_PLUGIN_ADMIN_TOKEN: ${DSH_PLUGIN_ADMIN_TOKEN:-}
     ports:
       - "127.0.0.1:${SANDBOX_PORT:-38080}:3080"
     volumes:
@@ -68,6 +72,9 @@ services:
       DSH_LOG: /dsh-home/dsh.log
       DSH_LOGIN_TIMEOUT_MS: "90000"
       DSH_SMOKE_ARTIFACTS: /artifacts
+      # Same value as the dsh service: the smoke reads it to exercise the
+      # admin API with a real token, or asserts the 503 path when unset.
+      DSH_PLUGIN_ADMIN_TOKEN: ${DSH_PLUGIN_ADMIN_TOKEN:-}
     shm_size: "256mb"
     init: true
     restart: "no"

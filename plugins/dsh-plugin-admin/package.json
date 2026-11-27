@@ -1,0 +1,26 @@
+{
+  "name": "@local/dsh-plugin-admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Read-only admin API for the plugin rows installed in a DSH profile.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/api.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

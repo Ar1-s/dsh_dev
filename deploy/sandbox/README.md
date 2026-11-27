@@ -1,10 +1,13 @@
-# T1 local multi-plugin sandbox
+# T2 local multi-plugin sandbox
 
 This directory is the repeatable local Docker sandbox for the **plugin
-management API** work (issue #15). T1 is the acceptance base for T2-T6: a
-fixed DSH image with one profile and three independent leaf plugin rows. The
-management API does not exist yet, so the sandbox proves the base through the
-native **Plugins** page.
+management API** work (issue #15). T1 built the acceptance base: a fixed DSH
+image with one profile and three independent leaf plugin rows. T2 adds the
+first management surface: `@local/dsh-plugin-admin`, a host-only plugin that
+serves a **read-only** `GET /api/admin/plugins` behind the DSH owner login and
+an independent admin token. T2 does not add a write endpoint yet; toggling from
+the API is T3 (#18). The native **Plugins** page remains the manual control
+surface.
 
 ## What is in the box
 
@@ -19,6 +22,13 @@ patch row. That keeps row-level enable/disable equivalent to package-level
 enable/disable for this sandbox, so the native page can exercise one row at a
 time.
 
+The image also installs `@local/dsh-plugin-admin` from the repository's
+`plugins/` directory (the production home for first-party plugins, see
+`docs/specs/v1-intranet-server.md` §5.2). Its patch row is `plugin-admin`.
+Because the sandbox build context is now the repository root, the Dockerfile
+copies both `deploy/sandbox/fixtures` and `plugins/dsh-plugin-admin` into
+`/opt/plugins`.
+
 The image fixes:
 
 - `@deepseek-ai/dsh@0.2.2-rc.5`
@@ -26,7 +36,60 @@ The image fixes:
 - `node:24-bookworm-slim` by default (`NODE_IMAGE` can override the base);
   the digest used for the local run is recorded below. The tag itself floats.
 
+## Admin API (T2)
+
+The plugin reads its token from `DSH_PLUGIN_ADMIN_TOKEN`. The token must be at
+least 32 characters. Compose passes the host variable through to both DSH and
+the smoke container:
+
+```bash
+# 48 hex characters, comfortably above the 32-character minimum
+export DSH_PLUGIN_ADMIN_TOKEN="$(openssl rand -hex 24)"
+node deploy/sandbox/sandbox.mjs up
+```
+
+With no token (the default `up` path) DSH still starts normally and the
+endpoint answers **503** with `error.code = "admin-token-unconfigured"`. A
+later `up`/`smoke` with the variable set recreates the container with it.
+
+`GET /api/admin/plugins` requires the normal DSH owner session (the login URL
+cookie) **and** `X-Admin-Token`. Status codes:
+
+| Condition | Status | `error.code` |
+| --- | --- | --- |
+| No/expired owner session | 401 | carrier error (no admin body) |
+| Owner session, no or wrong `X-Admin-Token` | 401 | `admin-token-invalid` |
+| Token missing or shorter than 32 characters | 503 | `admin-token-unconfigured` |
+| Unknown query parameter | — | ignored |
+| Repeated or non-boolean filter, or an empty `bundle` | 400 | `invalid-query` |
+| Success | 200 | — |
+
+The success body is `{ ok: true, protocol: 1, plugins: [...] }`; every row has
+exactly `entryId`, `patchId`, `bundle`, `moduleName`, `name`, `enabled`, and
+`readOnlyReason`. Rows are sorted by `entryId`. `entryId` is the toggle key
+accepted by `ctx.pluginManager.setPluginEnabled`; `patchId` is the profile
+patch row, and `bundle` is `""` when no single bundle declares the row (core,
+manual, or ambiguous rows).
+`readOnlyReason` is `management-required` (protected) or `unaddressable`, and
+`null` for a normally addressable row. The display `name` prefers the package
+locale title and falls back to `moduleName`.
+
+Optional filters combine with AND:
+
+- `bundle=<package name>` — exact, case-sensitive and untrimmed; an empty value
+  is a 400.
+- `enabled=true|false` — any other value is a 400.
+- `q=<text>` — case-insensitive substring of `name` or `moduleName`; an empty
+  `q` is ignored.
+
+The token is never returned and never written to DSH logs or the audit/error
+paths. `deploy/sandbox/smoke` exercises the unauthenticated 401, missing/wrong
+token 401, success 200 with all three fixture rows and their exact fields,
+deterministic ordering, every filter, and the 400 case. It also asserts the
+token string does not appear in the response or the DSH log.
+
 ## Prerequisites
+
 
 - Docker Desktop or Docker Engine with **Compose v2.20+**, Linux containers,
   x86_64. Docker Desktop 28.3.3 was used for the local run.
@@ -71,6 +134,9 @@ node deploy/sandbox/sandbox.mjs up
 # Run the Chromium smoke test (builds the smoke image on first use)
 node deploy/sandbox/sandbox.mjs smoke
 
+# With DSH_PLUGIN_ADMIN_TOKEN exported, smoke also checks the 200 path;
+# without it, smoke checks that the admin API answers 503 and DSH still starts.
+
 # Full clean-room check: destroy, build/start, smoke, collect logs, destroy
 # On failure it stops at the failing step and leaves the resources in place,
 # with the failure screenshot and logs, so the failure can be diagnosed.
@@ -111,9 +177,9 @@ The smoke container shares DSH's network namespace, reads the login URL from
 the shared `dsh.log`, and drives Chromium with `puppeteer-core`:
 
 1. DSH answered with a token URL and the web app reached the workspace screen.
-2. The native **Plugins** page lists `@local/sandbox-ui`,
-   `@local/sandbox-host`, and `@local/sandbox-worker`, each with status
-   `running`.
+2. The native **Plugins** page lists the four installed packages
+   (`@local/sandbox-ui`, `@local/sandbox-host`, `@local/sandbox-worker`, and
+   `@local/dsh-plugin-admin`), each with status `running`.
 3. Opening each package detail page shows exactly one leaf row, enabled, with
    its switch checked. Every row is then switched off and back on, and each
    transition is checked (`data-state="off"`, `aria-checked="false"`, then
@@ -124,6 +190,12 @@ the shared `dsh.log`, and drives Chromium with `puppeteer-core`:
    the row and logs another `[sandbox-worker] active`.
 5. The client fixture's **Sandbox** sidebar entry opens a panel containing
    `data-sandbox-ui="ready"`, proving the visible client half loaded.
+6. The admin API is called from the logged-in page (so the owner cookie is
+   attached): unauthenticated 401; unconfigured 503 (when no token is passed);
+   missing and wrong token 401; 200 with `protocol: 1`, the three fixture rows,
+   exact field sets, `entryId` ordering, bundle/enabled/q filters, and the
+   malformed-query 400. It also returns only read-only data and never echoes
+   the token.
 
 Failures print the current DOM snapshot (cards, rows, dialogs) and the browser
 console, and write `sandbox-failure.png`. Successful runs write
@@ -149,7 +221,7 @@ The DSH container is read-only apart from `/tmp` and the named volume. It
 drops all capabilities except the five needed to initialize the volume and
 drop privileges (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`),
 and runs DSH as uid/gid 1000. Only a loopback host port is published; there is
-no Caddy, TLS, or public ingress in T1.
+no Caddy, TLS, or public ingress in T2.
 
 The entrypoint seeds `/data/dsh-home` from the image profile once. On a later
 image with a different seed fingerprint, it backs up the old profile, copies
@@ -176,10 +248,13 @@ diagnosis, and the operator runs `down` when finished.
 
 ## Deviations from the production spec (§5)
 
-This is a local T1 sandbox, not the production deployment. The differences
+This is a local T2 sandbox, not the production deployment. The differences
 are deliberate and documented here so they are not mistaken for the final
 image contract:
 
+- The build context is the repository root so that
+  `plugins/dsh-plugin-admin` can be copied next to the fixtures. The
+  production image in §5.2 also installs `plugins/` packages at build time.
 - The seed fingerprint hashes the installed profile **and** `/opt/plugins`;
   it does not take a `BUILD_REVISION` argument. Rebuilding the image with new
   fixture bytes changes the fingerprint and refreshes the volume.
@@ -191,14 +266,17 @@ image contract:
 
 ## Known limitations
 
-- **DSH is pinned to 0.2.2-rc.5.** This is deliberate for T1 reproducibility.
-- **No management API, no admin token, no Caddy/TLS.** T2-T6 add those. This
-  sandbox only exercises the existing native plugin page.
+- **DSH is pinned to 0.2.2-rc.5.** This is deliberate for T2 reproducibility.
+- **The admin API is read-only.** T2 exposes `GET /api/admin/plugins` only; the
+  toggle endpoint, client HMR sync, production Dockerfile, and Caddy/TLS arrive
+  in T3-T6. The sandbox still exposes only a loopback port.
+- **Reads are authenticated but not audited in T2.** The append-only audit
+  trail for accepted toggles is T3 (#18); this plugin writes no audit records.
 - **Onboarding is manual for humans.** The smoke dismisses the preview and
   get-started dialogs; a human must do the same on first visit.
 - **The seed refresh is sandbox-sized.** It keeps the patch layer and three
   backups, but it does not attempt the full production seed contract.
-- **pnpm/corepack remain in the runtime image.** T1 favors a simple, working
+- **pnpm/corepack remain in the runtime image.** T2 favors a simple, working
   image over the production runtime-install constraint. The production image
   is specified in `docs/specs/v1-intranet-server.md` §5.
 - **Chromium smoke image is large** and the first build downloads Debian
@@ -211,12 +289,17 @@ image contract:
 
 ## Acceptance checklist
 
-| T1 acceptance criterion | Where satisfied |
+| T1/T2 acceptance criterion | Where satisfied |
 | --- | --- |
 | One command builds and starts from a clean state | `sandbox.mjs up` / `verify` |
 | One command destroys containers, network, and test volume | `sandbox.mjs down` |
 | Independent resource names; no production or unknown containers touched | explicit project/container/network/volume names; `down` is project-scoped |
 | Profile has at least 3 leaf rows: >=1 visible client UI, >=1 host-only | three fixture packages, one row each; UI client panel + two host-only |
 | Native plugin page shows the rows and enabled state | smoke steps 2-3 |
+| Admin plugin installs as a normal bundle and starts with DSH | smoke step 2; `plugins/dsh-plugin-admin` |
+| Unauthenticated, missing-token and bad-token requests are rejected | smoke step 6 (carrier 401); offline `test/api.test.mjs` (missing/wrong `X-Admin-Token`) |
+| Missing/short token returns 503 without failing startup | smoke step 6 without `DSH_PLUGIN_ADMIN_TOKEN`; offline tests |
+| Authorized list returns protocol 1, exact fields, stable order, filters | smoke step 6; offline tests |
+| Response and logs never contain the token | smoke step 6 |
 | Smoke is repeatable and gives useful failure diagnostics | `verify`; DOM snapshot, console, screenshots |
 | Docs cover prerequisites, start/stop commands, known limits | this README |
