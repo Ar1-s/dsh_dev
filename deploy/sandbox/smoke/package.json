@@ -2,9 +2,9 @@
   "name": "dsh-sandbox-smoke",
   "version": "0.1.0",
   "private": true,
-  "description": "Chromium smoke test for the T1 DSH multi-plugin sandbox.",
+  "description": "Chromium smoke test for the T1-T5 DSH multi-plugin sandbox.",
   "type": "module",
   "dependencies": {
-    "puppeteer-core": "25.19.0"
+    "playwright-core": "1.65.1"
   }
 }

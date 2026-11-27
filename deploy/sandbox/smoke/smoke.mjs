@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import puppeteer from 'puppeteer-core'
+import { chromium } from 'playwright-core'
 
 const LOG_PATH = process.env.DSH_LOG ?? '/dsh-home/dsh.log'
 // DSH_HOME is the mounted test volume; the plugin writes its audit log there.
@@ -15,6 +15,9 @@ const rowIdFor = (name) => name.split('/').at(-1)
 const entryIdFor = (name) => `include:${rowIdFor(name)}`
 const ADMIN_TOKEN = (process.env.DSH_PLUGIN_ADMIN_TOKEN ?? '').trim()
 const ADMIN_CONFIGURED = ADMIN_TOKEN.length >= 32
+// setPluginEnabled's public ChangeResult enum; a restart-required toggle must
+// name one of these instead of implying that the client was updated in place.
+const RESTART_REASONS = ['no-hmr', 'package-moved', 'host-module', 'unmanaged-plugin', 'module-comparison']
 
 function log(...args) {
   console.log('[smoke]', ...args)
@@ -101,7 +104,7 @@ async function waitForOnboarding(page) {
         ['继续', 'Continue'].includes((button.innerText || '').trim()),
       )
       return Boolean(dialog || hasContinue)
-    }, { timeout: 5000 })
+    }, undefined, { timeout: 5000 })
     .catch(() => {})
 }
 
@@ -127,6 +130,7 @@ async function openPlugins(page) {
       try {
         await page.waitForFunction(
           () => document.querySelectorAll('[data-plugin-package]').length > 0,
+          undefined,
           { timeout: 3000 },
         )
         return
@@ -147,8 +151,8 @@ async function waitForCards(page) {
         cards.some((card) => card.getAttribute('data-plugin-package') === name),
       )
     },
-    { timeout: 30000 },
     PACKAGES,
+    { timeout: 30000 },
   )
 }
 
@@ -185,8 +189,8 @@ async function ensureRunning(page, name) {
         )
         return card?.getAttribute('data-plugin-status') === 'running'
       },
-      { timeout: 30000 },
       name,
+      { timeout: 30000 },
     )
     return
   }
@@ -206,7 +210,7 @@ async function openPackage(page, name) {
     return true
   }, name)
   assert.ok(opened, `could not open the detail page for ${name}`)
-  await page.waitForFunction(() => document.querySelector('[data-plugin-rows]'), {
+  await page.waitForFunction(() => document.querySelector('[data-plugin-rows]'), undefined, {
     timeout: 15000,
   })
   await sleep(300)
@@ -241,6 +245,7 @@ async function backToList(page) {
   assert.ok(clicked, 'plugin list breadcrumb not found')
   await page.waitForFunction(
     () => document.querySelectorAll('[data-plugin-package]').length > 0,
+    undefined,
     { timeout: 15000 },
   )
   await sleep(300)
@@ -287,8 +292,8 @@ async function waitForRowState(page, rowId, state) {
       if (state === 'on') return row.getAttribute('data-state') !== 'off'
       return row.getAttribute('data-state') === state
     },
-    { timeout: 15000 },
     { rowId, state },
+    { timeout: 15000 },
   )
   await sleep(300)
 }
@@ -342,7 +347,7 @@ async function openSandboxPanel(page) {
     clicked = await clickFirst(page, ['Sandbox'])
   }
   assert.ok(clicked.clicked, 'Sandbox sidebar entry not found')
-  await page.waitForFunction(() => document.querySelector('[data-sandbox-ui="ready"]'), {
+  await page.waitForFunction(() => document.querySelector('[data-sandbox-ui="ready"]'), undefined, {
     timeout: 15000,
   })
 }
@@ -600,6 +605,196 @@ async function assertAdminToggle(page) {
   log('admin toggle verified: middle row off/on, siblings isolated, idempotent repeat, audit recorded')
 }
 
+function sandboxEntryVisible(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('button, [role="button"], [role="menuitem"]')].some(
+      (candidate) => {
+        const aria = (candidate.getAttribute('aria-label') || '').trim()
+        const text = (candidate.innerText || '').trim()
+        return aria === 'Sandbox' || text === 'Sandbox'
+      },
+    ),
+  )
+}
+
+async function waitForSandboxEntry(page, present, timeout = 15000) {
+  await page.waitForFunction(
+    (want) =>
+      [...document.querySelectorAll('button, [role="button"], [role="menuitem"]')].some(
+        (candidate) => {
+          const aria = (candidate.getAttribute('aria-label') || '').trim()
+          const text = (candidate.innerText || '').trim()
+          return aria === 'Sandbox' || text === 'Sandbox'
+        },
+      ) === want,
+    present,
+    { timeout },
+  )
+}
+
+async function waitForSandboxPanel(page, present, timeout = 15000) {
+  await page.waitForFunction(
+    (want) => Boolean(document.querySelector('[data-sandbox-ui="ready"]')) === want,
+    present,
+    { timeout },
+  )
+}
+
+// T5 (#20): a row toggled through the admin API must reach the open page
+// without a reload. The web profile runs HMR, so an applied toggle unmounts
+// the sandbox client half and its sidebar entry in the same document; the rest
+// of the shell keeps working. If HMR is ever unavailable the API must answer
+// "restart-required" and the test asserts that explicit answer instead of
+// pretending an in-place hot update happened.
+async function assertClientSync(page) {
+  if (!ADMIN_CONFIGURED) {
+    log('client sync skipped: DSH_PLUGIN_ADMIN_TOKEN is not configured')
+    return
+  }
+  const entryId = entryIdFor('@local/sandbox-ui')
+  await openSandboxPanel(page)
+  const snapshotStorage = () =>
+    page.evaluate(() =>
+      Object.fromEntries(
+        Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)]),
+      ),
+    )
+  const before = await page.evaluate(() => {
+    window.__clientSyncMarker = 'client-sync-' + Math.random().toString(16).slice(2)
+    return {
+      timeOrigin: performance.timeOrigin,
+      marker: window.__clientSyncMarker,
+    }
+  })
+  before.storage = await snapshotStorage()
+  assert.ok(await sandboxEntryVisible(page), 'the Sandbox sidebar entry must exist before the toggle')
+
+  const off = await adminFetch(page, {
+    method: 'POST',
+    query: '/toggle',
+    body: { entryId, enabled: false },
+  })
+  assert.equal(off.status, 200)
+  assert.equal(off.body?.ok, true)
+  assert.equal(off.body?.entryId, entryId)
+  assert.equal(off.body?.enabled, false)
+  assert.equal(off.body?.changed, true)
+
+  if (off.body?.application === 'restart-required') {
+    assert.ok(
+      RESTART_REASONS.includes(off.body?.restartReason),
+      'a restart-required result needs a known restartReason, got ' + String(off.body?.restartReason),
+    )
+    await sleep(1000)
+    assert.ok(
+      await page.evaluate(() => Boolean(document.querySelector('[data-sandbox-ui="ready"]'))),
+      'a restart-required result must not pretend the running client UI was unmounted',
+    )
+    log('client sync: API asked for a restart (' + off.body.restartReason + '); no hot update claimed')
+    const on = await adminFetch(page, {
+      method: 'POST',
+      query: '/toggle',
+      body: { entryId, enabled: true },
+    })
+    assert.equal(on.status, 200)
+    assert.equal(on.body?.enabled, true)
+    assert.equal(on.body?.changed, true, 'the re-enable must persist the row state')
+    assert.ok(
+      await page.evaluate(() => Boolean(document.querySelector('[data-sandbox-ui="ready"]'))),
+      'a pending restart must not unmount the client UI either',
+    )
+    return
+  }
+
+  assert.equal(
+    off.body?.application,
+    'applied',
+    'the HMR-enabled sandbox must apply a row toggle without a restart, got ' + String(off.body?.application),
+  )
+  await waitForSandboxPanel(page, false)
+  await waitForSandboxEntry(page, false)
+  const afterOff = await page.evaluate(() => ({
+    timeOrigin: performance.timeOrigin,
+    marker: window.__clientSyncMarker,
+  }))
+  assert.equal(afterOff.timeOrigin, before.timeOrigin, 'disabling a row must not reload the page')
+  assert.equal(afterOff.marker, before.marker, 'disabling a row must not reload the page')
+  assert.deepEqual(
+    await snapshotStorage(),
+    before.storage,
+    'the browser-side workspace state must survive the toggle',
+  )
+
+  // The disabled row must only take its own UI down. The native Plugins page
+  // still opens from the same document, and the three fixture packages keep
+  // running because their bundles were not touched.
+  await openPlugins(page)
+  await waitForCards(page)
+  const statuses = await cardStatuses(page)
+  for (const name of PACKAGES) {
+    assert.equal(
+      statuses[name],
+      'running',
+      name + ' must keep running when the sandbox-ui row is disabled',
+    )
+  }
+  assert.equal(
+    await sandboxEntryVisible(page),
+    false,
+    'the disabled row may not leave a sidebar entry behind',
+  )
+
+  const on = await adminFetch(page, {
+    method: 'POST',
+    query: '/toggle',
+    body: { entryId, enabled: true },
+  })
+  assert.equal(on.status, 200)
+  assert.equal(on.body?.changed, true)
+  assert.equal(on.body?.enabled, true)
+  await waitForSandboxEntry(page, true)
+  const clicked = await clickFirst(page, ['Sandbox'])
+  assert.ok(clicked.clicked, 'the restored Sandbox sidebar entry must be clickable')
+  await waitForSandboxPanel(page, true)
+  const afterOn = await page.evaluate(() => ({
+    timeOrigin: performance.timeOrigin,
+    marker: window.__clientSyncMarker,
+  }))
+  assert.equal(afterOn.timeOrigin, before.timeOrigin, 're-enabling a row must not reload the page')
+  assert.equal(afterOn.marker, before.marker, 're-enabling a row must not reload the page')
+  log('client sync verified: API toggle unmounted and restored the sandbox UI without a reload')
+}
+
+// T5 (#20): the native page and the API are two views of one profile state.
+// Toggle a row in the UI, then observe the same row through the API. The
+// settings page may paint a cached snapshot first, so wait for it to settle.
+async function assertNativeApiConsistency(page) {
+  if (!ADMIN_CONFIGURED) {
+    log('native/API consistency skipped: DSH_PLUGIN_ADMIN_TOKEN is not configured')
+    return
+  }
+  const name = '@local/sandbox-ui'
+  const entryId = entryIdFor(name)
+  const rowId = rowIdFor(name)
+  await openPackage(page, name)
+  // The settings page paints the row from its cached snapshot first and then
+  // refreshes it from the host; wait for the row to reflect the real state.
+  await waitForRowState(page, rowId, 'on')
+  await assertOneEnabledRow(page, name, rowId)
+  await clickRowSwitch(page)
+  await waitForRowState(page, rowId, 'off')
+  const offList = await adminFetch(page)
+  const offRow = (offList.body?.plugins ?? []).find((row) => row.entryId === entryId)
+  assert.equal(offRow?.enabled, false, 'the API must observe the row that the native page just disabled')
+  await clickRowSwitch(page)
+  await waitForRowState(page, rowId, 'on')
+  const onList = await adminFetch(page)
+  const onRow = (onList.body?.plugins ?? []).find((row) => row.entryId === entryId)
+  assert.equal(onRow?.enabled, true, 'the API must observe the row that the native page just re-enabled')
+  await backToList(page)
+  log('native page and admin API agree on the same row')
+}
+
 async function snapshot(page) {
   try {
     return await page.evaluate(() => ({
@@ -630,7 +825,7 @@ try {
   const loginUrl = await waitForLoginUrl()
   log('found login URL')
 
-  browser = await puppeteer.launch({
+  browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
     headless: true,
     args: [
@@ -639,11 +834,13 @@ try {
       '--disable-dev-shm-usage',
       '--disable-gpu',
       '--lang=zh-CN',
-      '--accept-lang=zh-CN,en-US',
     ],
-    defaultViewport: { width: 1440, height: 1000 },
   })
-  page = await browser.newPage()
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    locale: 'zh-CN',
+  })
+  page = await context.newPage()
   page.setDefaultTimeout(15000)
   page.on('console', (message) => {
     if (message.type() === 'error') console.error('[browser:console]', message.text())
@@ -692,6 +889,9 @@ try {
   await closeOnboarding(page)
   await assertAdminApi(page)
   await assertAdminToggle(page)
+  await assertClientSync(page)
+  await openPlugins(page)
+  await assertNativeApiConsistency(page)
   await mkdir(ARTIFACTS_DIR, { recursive: true })
   const pluginsShot = `${ARTIFACTS_DIR}/sandbox-plugins.png`
   await page.screenshot({ path: pluginsShot, fullPage: true })

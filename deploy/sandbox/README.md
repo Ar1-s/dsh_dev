@@ -1,4 +1,4 @@
-# Local multi-plugin sandbox (T1-T4)
+# Local multi-plugin sandbox (T1-T5)
 
 This directory is the repeatable local Docker sandbox for the **plugin
 management API** work (issue #15). T1 built the acceptance base: a fixed DSH
@@ -10,7 +10,11 @@ token. T3 (issue #18) adds single-row enable/disable through
 (issue #19) fixes the seed lifecycle: the entrypoint keeps the profile patch
 layer across container restarts and image upgrades, discovers newly installed
 bundles from the profile instead of a hardcoded list, and leaves a stale patch
-entry harmless. The native **Plugins** page remains the manual control surface.
+entry harmless. T5 (issue #20) adds the browser-level client-sync test: a row is
+disabled through the API, its visible client UI disappears without a page
+reload, re-enabling it brings the UI back, and the native page and the API
+agree on the same row. The native **Plugins** page remains the manual control
+surface.
 
 ## What is in the box
 
@@ -266,7 +270,7 @@ The first human visit shows the preview/workspace screen. Click **继续**
 ## What the smoke test asserts
 
 The smoke container shares DSH's network namespace, reads the login URL from
-the shared `dsh.log`, and drives Chromium with `puppeteer-core`:
+the shared `dsh.log`, and drives Chromium with `playwright-core`:
 
 1. DSH answered with a token URL and the web app reached the workspace screen.
 2. The native **Plugins** page lists the four installed packages
@@ -295,6 +299,21 @@ the shared `dsh.log`, and drives Chromium with `puppeteer-core`:
    The smoke then reads `/dsh-home/plugin-admin-audit.jsonl` and asserts one
    complete, ordered record per accepted toggle (including
    `restartReason: null`), with no token anywhere in the file or the DSH log.
+8. Client sync (T5): once the **Sandbox** panel is open, the API disables the
+   `@local/sandbox-ui` row. The test asserts the response says
+   `application: "applied"` (the web profile has HMR), the panel and its sidebar
+   entry disappear without a navigation (same `performance.timeOrigin` and
+   document marker), the remaining cards stay running, and the browser-side
+   workspace storage is unchanged. Re-enabling the row restores the panel and
+   the sidebar entry in the same document. If the host instead answers
+   `application: "restart-required"`,
+   the test asserts a known `restartReason` and that the panel did **not**
+   disappear; it never claims a hot update.
+9. Native page / API consistency (T5): the native package detail page toggles
+   the same row off and back on, and after each transition an API list call from
+   the page observes `enabled` false and then true. The settings page may paint
+   a cached row snapshot first; the test waits for the row to settle to its real
+   state before asserting.
 
 Failures print the current DOM snapshot (cards, rows, dialogs) and the browser
 console, and write `sandbox-failure.png`. Successful runs write
@@ -320,7 +339,7 @@ The DSH container is read-only apart from `/tmp` and the named volume. It
 drops all capabilities except the five needed to initialize the volume and
 drop privileges (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`),
 and runs DSH as uid/gid 1000. Only a loopback host port is published; there is
-no Caddy, TLS, or public ingress in T1-T4.
+no Caddy, TLS, or public ingress in T1-T5.
 
 The entrypoint seeds `/data/dsh-home` from the image profile once. On a later
 image with a different seed fingerprint, it backs up the old profile, copies
@@ -350,7 +369,7 @@ diagnosis, and the operator runs `down` when finished.
 
 ## Deviations from the production spec (§5)
 
-This is a local T1-T4 sandbox, not the production deployment. The differences
+This is a local T1-T5 sandbox, not the production deployment. The differences
 are deliberate and documented here so they are not mistaken for the final
 image contract:
 
@@ -379,8 +398,8 @@ image contract:
 - **DSH is pinned to 0.2.2-rc.5.** This is deliberate for reproducibility.
 - **The admin API is row-level only.** List and single-row toggle exist;
   bundle-level operations, install/remove, and runtime install stay out of scope
-  for v1. Client HMR sync (T5, #20), the production Dockerfile, and Caddy/TLS
-  are later tickets. The sandbox still exposes only a loopback port.
+  for v1. The production Dockerfile and Caddy/TLS are later tickets. The sandbox
+  still exposes only a loopback port.
 - **Toggles are audited, reads are not.** Only accepted toggles append to the
   JSONL audit file; list calls and rejected requests are not recorded.
 - **The audit log is a host file, not the DSH log.** It lives in `$DSH_HOME`
@@ -401,11 +420,21 @@ image contract:
   `--no-sandbox` inside a disposable container.
 - **Port 38080 may be busy.** Set `SANDBOX_PORT` to another loopback port;
   update the printed URL accordingly (the CLI does this automatically).
+- **T5 does not open a chat session.** The sandbox profile has no workspace and
+  no model credentials ("选择工作区" blocks session creation), so "session
+  survives" is represented by no page reload, unchanged browser storage, and a
+  working shell. A session-level check needs a provisioned workspace and is T6
+  work.
+- **The sandbox profile has HMR, so the T5 browser path takes `applied`.** The
+  `restart-required` branch is untriggered here; the offline
+  `plugins/dsh-plugin-admin/test/api.test.mjs` exercises `no-hmr`, and the
+  smoke branch asserts a known `restartReason` and that the client UI stays
+  mounted if a host ever reports it. A no-HMR browser profile is not built.
 - **The token URL is sensitive.** Logs and `collect` output contain it.
 
 ## Acceptance checklist
 
-| T1-T4 acceptance criterion | Where satisfied |
+| T1-T5 acceptance criterion | Where satisfied |
 | --- | --- |
 | One command builds and starts from a clean state | `sandbox.mjs up` / `verify` |
 | One command destroys containers, network, and test volume | `sandbox.mjs down` |
@@ -428,4 +457,9 @@ image contract:
 | T4: a bundle added to a later image appears as a row and can be toggled with no API change | `lifecycle` seed-refresh phase (`sandbox-extra`); rows derived from the profile |
 | T4: a stale patch entry does not block startup or the row list | `lifecycle` stale-patch phase |
 | T4 checks cover all four criteria and never call bundle or install APIs | `deploy/sandbox/lifecycle.mjs`; `test/lifecycle.test.mjs` |
+| T5: a browser-level test disables and enables a visible client UI row through the API in the local sandbox | smoke step 8 (real Chromium against the local compose stack) |
+| T5: with HMR the row's UI disappears and returns without a full page refresh; sibling UI survives | smoke step 8 (`application: "applied"`, unchanged `performance.timeOrigin` and document marker, other cards stay running, workspace storage unchanged) |
+| T5: a `restart-required` result is asserted instead of pretending a hot update | smoke step 8 (branch on `application` and validate `restartReason`); offline `test/api.test.mjs` exercises `no-hmr` |
+| T5: the native plugin page and the API agree on the same row | smoke step 9 (when `DSH_PLUGIN_ADMIN_TOKEN` is configured) |
+| T5: no production host is accessed | only the local compose project, loopback port, and test volume are used |
 | Docs cover prerequisites, start/stop commands, known limits | this README |
