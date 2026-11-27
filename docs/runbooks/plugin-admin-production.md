@@ -173,8 +173,9 @@ First deployment:
 
 Rotation (planned change, short downtime):
 
-1. Generate token B and write it to the secret source. Keep token A until the
-   rotation is verified.
+1. Generate token B and write it to the secret source. Keep token A in the
+   protected operator location until the rotation is verified (the secret
+   source itself now holds only B).
 2. Recreate: `docker compose up -d --wait` (an environment change recreates
    the container).
 3. Verify with section 6 using A and B: A must return `401`, B must return
@@ -295,7 +296,14 @@ Steps:
    docker compose stop caddy
    ```
 
-4. Restore the three volumes from the pre-upgrade archive. **Delete only the
+4. Remove the stopped containers and the network so the volumes are no longer
+   in use; this keeps the named volumes:
+
+   ```sh
+   docker compose down
+   ```
+
+5. Restore the three volumes from the pre-upgrade archive. **Delete only the
    named production volumes after verifying their names**; never run
    `docker system prune`, image prune, or volume prune:
 
@@ -317,7 +325,7 @@ Steps:
    inside the archive, `volume` is the Docker volume. Confirm the volume names
    with `docker volume ls` and the archive members with
    `tar tzf` before running the loop.)
-5. Start the previous image:
+6. Start the previous image:
 
    ```sh
    docker compose up -d --wait
@@ -327,10 +335,10 @@ Steps:
    The old image may refresh the seed again (its fingerprint differs from the
    restored profile); that is expected. Its `cordis.patch.yml` is the restored
    user patch, so the toggle states come back.
-6. Run the same section 6 verification: login, two local plugins and rows, old
+7. Run the same section 6 verification: login, two local plugins and rows, old
    sessions/files visible, upload/download if file bridge is in scope, admin
    list 200, one approved toggle off/on, audit record, no token in logs.
-7. Record rollback reason, image tag, archive timestamp, and verification
+8. Record rollback reason, image tag, archive timestamp, and verification
    result. Keep the failed image for diagnosis; do not delete the snapshot.
 
 ## 8. After the window
