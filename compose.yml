@@ -1,0 +1,76 @@
+name: dsh-multiuser-proto
+
+x-dsh: &dsh
+  image: dsh-sandbox:0.2.2-rc.5
+  environment:
+    DSH_HOME: /data/dsh-home
+    HOME: /data/dsh-home
+    TMPDIR: /tmp
+    DSH_TRUSTED_HOST: "127.0.0.1,localhost"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,exec,mode=1777
+  cap_drop:
+    - ALL
+  cap_add:
+    - CHOWN
+    - DAC_OVERRIDE
+    - FOWNER
+    - SETGID
+    - SETUID
+  security_opt:
+    - no-new-privileges:true
+  restart: "no"
+  healthcheck:
+    test: ["CMD", "node", "/usr/local/bin/dsh-sandbox-health.mjs"]
+    interval: 3s
+    timeout: 3s
+    retries: 60
+    start_period: 5s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  alice:
+    <<: *dsh
+    container_name: dsh-proto-alice
+    hostname: alice
+    volumes:
+      - alice-home:/data/dsh-home
+
+  bob:
+    <<: *dsh
+    container_name: dsh-proto-bob
+    hostname: bob
+    volumes:
+      - bob-home:/data/dsh-home
+
+  edge:
+    image: caddy:2.10-alpine
+    container_name: dsh-proto-edge
+    depends_on:
+      alice:
+        condition: service_healthy
+      bob:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:38091:38091"
+      - "127.0.0.1:38092:38092"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/srv:/srv:ro
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  alice-home:
+    name: dsh-proto-alice-home
+  bob-home:
+    name: dsh-proto-bob-home
