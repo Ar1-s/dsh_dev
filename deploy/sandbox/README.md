@@ -136,6 +136,33 @@ sibling isolation), and the audit records those accepted toggles produce. It
 also asserts the token string does not appear in any response, the audit file,
 or the DSH log.
 
+### Operator CLI
+
+The admin API is not a browser page: it needs the DSH owner session cookie
+**and** the `X-Admin-Token` header. For manual work, use the native **插件**
+(Plugins) page. For a terminal, use the helper:
+
+```bash
+# list only the UI fixture, or omit --bundle to see every row
+node deploy/sandbox/admin.mjs list --bundle '@local/sandbox-ui'
+
+# toggle one row on or off
+node deploy/sandbox/admin.mjs toggle include:sandbox-host off
+node deploy/sandbox/admin.mjs toggle include:sandbox-host on
+
+# machine-readable output
+node deploy/sandbox/admin.mjs list --json
+```
+
+The helper logs in with `.cache/sandbox-login-url.txt` (or
+`DSH_SANDBOX_LOGIN_URL`) and reads the admin token from
+`DSH_PLUGIN_ADMIN_TOKEN`, `.cache/sandbox-admin-token.txt`, or
+`deploy/sandbox/.env`, in that order. It never prints the token or cookie.
+A 401 with no admin error means the login URL is stale (for example after a
+container recreate); run `node deploy/sandbox/sandbox.mjs url` and update the
+saved login URL. A 401 with `admin-token-invalid` means the token file or
+`DSH_PLUGIN_ADMIN_TOKEN` does not match the running container.
+
 ## Seed lifecycle (T4)
 
 The image seed lives at `/opt/dsh-seed`; the named volume starts as a copy of
@@ -269,6 +296,61 @@ share the URL or commit logs containing it.
 The first human visit shows the preview/workspace screen. Click **继续**
 (Continue), then close the **开始使用** (Get started) dialog. The sidebar
 **插件** (Plugins) page then shows the four installed packages.
+
+The login token and session belong to one DSH process. `up`, `smoke`, and
+`lifecycle` recreate or restart the container, so a tab that was already open
+can keep retrying and show the core client's **重新连接中**
+(`connection.connecting`) indicator. That indicator is not the admin plugin;
+refresh the tab and open the new login URL. If it appears without a container
+restart, capture the browser console `[connection]` lines before retrying.
+
+## Adding a plugin at build time
+
+The sandbox follows the production rule: plugins are installed into the
+**image seed**, never at runtime. The running container's root filesystem is
+read-only, and the v1 admin API is row-level only, so there is no install/remove
+endpoint and no supported `docker cp` + `dsh plugin add` path.
+
+1. Put the package in the repository, for example `plugins/my-plugin`, or use
+   an npm package reference. It must declare `dsh.bundle.patch` (and
+   `dsh.client` if it has a browser half), just like the existing
+   `plugins/dsh-plugin-admin`.
+2. Add it to [Dockerfile](Dockerfile) after the other plugin installs:
+
+   ```dockerfile
+   COPY plugins/my-plugin /opt/plugins/my-plugin
+   RUN dsh plugin --profile web add file:/opt/plugins/my-plugin --save-exact
+   ```
+
+   For a registry package, use the package spec directly:
+
+   ```dockerfile
+   RUN dsh plugin --profile web add @scope/my-plugin@1.2.3 --save-exact
+   ```
+
+   `plugins/dsh-plugin-admin` at [Dockerfile](Dockerfile) lines 40-42 is the
+   working example; [Dockerfile.upgrade](Dockerfile.upgrade) is the example for
+   an image that adds a bundle later.
+3. Rebuild and recreate:
+
+   ```bash
+   node deploy/sandbox/sandbox.mjs up
+   ```
+
+   `up` rebuilds the image and runs `compose up -d --build --wait`. If the
+   seed fingerprint changed, the entrypoint backs up the old profile, copies
+   the new seed, restores `cordis.patch.yml`, and starts DSH. The new package
+   appears in the native plugin page and in the admin list.
+
+To start over with no saved toggles, run `node deploy/sandbox/sandbox.mjs down`
+first; that removes the named volume. Do not use it if you want to verify that
+existing toggles survive the image upgrade. Do not run Docker system/image/
+volume prune.
+
+A host-only plugin needs no client bundle. A client plugin needs a
+`dsh.client` entry and a client bundle that exports a Cordis plugin; enabling
+the row makes the client HMR load it, disabling it unmounts it without reloading
+the page.
 
 ## What the smoke test asserts
 

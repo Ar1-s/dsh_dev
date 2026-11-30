@@ -55,7 +55,7 @@
 ## 4. 访问方式
 
 - 本机入口：`http://127.0.0.1:38080`
-- 登录 URL（带一次性登录 token）保存在 `.cache/sandbox-login-url.txt`。
+- 登录 URL（带登录 token）保存在 `.cache/sandbox-login-url.txt`；同一容器生命周期内可复用，容器重启或重建后失效。
 - 如果容器被 recreate，旧登录 URL 会失效；重新生成：
 
       $NODE deploy/sandbox/sandbox.mjs url
@@ -65,6 +65,34 @@
   2. 请求头带 `X-Admin-Token`，值等于 `.cache/sandbox-admin-token.txt` 里的 token。
 
 登录后，左侧栏进入「插件」页，可以看到 `Sandbox UI`、`Sandbox Host`、`Sandbox Worker` 三个包；打开包详情后，用行级开关做单行启停。
+
+### 4.1 两个管理入口
+
+- **手动**：登录后进入左侧「插件」页。这里使用的是 DSH owner session，不需要 `X-Admin-Token`；这是产品自带的原生管理页，不是本功能新增的自定义 UI。
+- **脚本**：使用 `deploy/sandbox/admin.mjs`，它会先用登录 URL 换 cookie，再带 `X-Admin-Token` 调 API：
+
+      node deploy/sandbox/admin.mjs list --bundle '@local/sandbox-ui'
+      node deploy/sandbox/admin.mjs toggle include:sandbox-host off
+      node deploy/sandbox/admin.mjs toggle include:sandbox-host on
+
+  浏览器直接打开 `/api/admin/plugins` 会得到 401：这是 JSON API，需要 owner cookie 和 `X-Admin-Token` 请求头，不能当页面访问。
+
+### 4.2 左下角「重新连接中」
+
+这个提示来自 DSH 客户端内置的连接状态组件，文案 key 是 `connection.connecting`，不是插件管理功能，也不是 `sandbox-ui` fixture。容器被 `up`/`smoke`/`lifecycle` 重建或重启后，旧标签页的 owner session 会失效，WebSocket `/api/remote.mux` 可能一直重试并停在「重新连接中」。刷新标签页并用新的登录 URL 即可；用全新浏览器会话测试时，WebSocket 正常建立，不显示该提示。如果没重启容器也持续出现，先抓浏览器 Console 里 `[connection]` 开头的行再排查。
+
+### 4.3 添加插件
+
+沙箱只支持**构建期**安装插件，不支持运行时安装。把包放到 `plugins/` 或 fixture 目录后，在 [Dockerfile](../../deploy/sandbox/Dockerfile) 里加：
+
+    COPY plugins/my-plugin /opt/plugins/my-plugin
+    RUN dsh plugin --profile web add file:/opt/plugins/my-plugin --save-exact
+
+然后重新构建并启动：
+
+    node deploy/sandbox/sandbox.mjs up
+
+seed 指纹变化时 entrypoint 会自动备份旧 profile、复制新 seed、恢复 `cordis.patch.yml`。具体示例和 registry 包写法见 [sandbox README](../../deploy/sandbox/README.md) 的 Adding a plugin at build time。
 
 ## 5. Admin API 快速验证
 
