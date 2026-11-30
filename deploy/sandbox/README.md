@@ -276,6 +276,16 @@ node deploy/sandbox/sandbox.mjs collect
 
 # Destroy containers, network, and the test volume
 node deploy/sandbox/sandbox.mjs down
+
+# Optional LAN/VPN HTTPS entry for phones (same Wi-Fi or VPN into the LAN).
+# Builds/recreates DSH with the HTTPS public URL and trusted host, starts Caddy,
+# and prints https://<LAN-IP>:8443/?token=... plus the root CA path.
+node deploy/sandbox/sandbox.mjs mobile
+node deploy/sandbox/sandbox.mjs mobile-url
+node deploy/sandbox/sandbox.mjs mobile-cert
+node deploy/sandbox/sandbox.mjs mobile-status
+node deploy/sandbox/sandbox.mjs mobile-logs
+node deploy/sandbox/sandbox.mjs mobile-down
 ```
 
 The raw Compose equivalents are:
@@ -303,6 +313,110 @@ can keep retrying and show the core client's **重新连接中**
 (`connection.connecting`) indicator. That indicator is not the admin plugin;
 refresh the tab and open the new login URL. If it appears without a container
 restart, capture the browser console `[connection]` lines before retrying.
+
+## Mobile / PWA entry (LAN or VPN)
+
+The base sandbox deliberately publishes only `127.0.0.1:38080` and speaks
+plain HTTP. For a phone on the same Wi-Fi, or on a VPN that can reach the LAN,
+an **optional** second Compose project adds a Caddy HTTPS entry. It does not
+expose the DSH port directly, does not publish port 80/443, and must not be
+exposed to the public internet.
+
+```bash
+# Auto-detects a LAN IPv4, preferring 10.x, then 192.168.x.
+node deploy/sandbox/sandbox.mjs mobile
+
+# Or choose the address explicitly:
+DSH_LAN_IP=10.10.36.165 DSH_HOST=10.10.36.165 node deploy/sandbox/sandbox.mjs mobile
+
+# With an internal DNS name instead of an IP:
+DSH_LAN_IP=10.10.36.165 DSH_HOST=dsh.lan node deploy/sandbox/sandbox.mjs mobile
+```
+
+`mobile` rebuilds/recreates DSH with `DSH_PUBLIC_URL=https://<host>:8443`
+and `DSH_TRUSTED_HOST=<host>`, then starts `dsh-sandbox-caddy` on
+`<DSH_LAN_IP>:8443`. The base loopback entry remains available. Caddy
+terminates TLS with its internal CA, serves `/login/`, `/install/`,
+`/manifest.webmanifest`, `/sw.js`, and `/icons/*` directly, and
+reverse-proxies everything else to `dsh:3080` while keeping the browser
+`Host` header. It also adds `Secure` to DSH's `Set-Cookie` response.
+
+### Install the CA on the phone
+
+Caddy's internal root CA is exported to
+`.cache/sandbox-root-ca.crt` (run `mobile-cert` to refresh it):
+
+- **iPhone/iPad:** open the file, install the profile in Settings, then go to
+  Settings → General → About → Certificate Trust Settings and enable full
+  trust for the DSH root CA.
+- **Android:** Settings → Security → Encryption & credentials → Install a
+  certificate → CA certificate. The menu name varies by vendor.
+- **Do not** bypass certificate errors, disable TLS verification, or install
+  the root CA on devices that do not need this sandbox.
+
+The certificate is valid for `DSH_HOST`. With an IP host, Caddy uses
+`default_sni` so TLS works without DNS. With a DNS name, the phone must
+resolve that name to `DSH_LAN_IP` (internal DNS, hosts file, or VPN DNS).
+Do not mix an IP and a DNS name in one certificate.
+
+### Install the app
+
+1. Open `https://<DSH_HOST>:8443/?token=...` from the `mobile` output, or
+   open the login page at `https://<DSH_HOST>:8443/login/`.
+2. Sign in once in that browser. The token is exchanged for an HttpOnly
+   `dsh-auth-*` cookie (30 days by default); the token is never stored in the
+   page.
+3. Open `https://<DSH_HOST>:8443/install/` for the install steps:
+   - **iPhone/iPad:** Safari → Share → Add to Home Screen.
+   - **Android:** Chrome → menu → Install app / Add to Home screen.
+   - WeChat and other in-app browsers cannot install a PWA; open the link in
+     the system browser instead.
+4. The home-screen app opens in its own window at `/login/`. iOS keeps a
+   separate cookie jar for the installed web app, so sign in once **inside the
+   installed app**; being signed in in Safari is not enough.
+
+The login page, manifest, service worker, and icons are public so a fresh
+home-screen launch can render and ask for a token. The service worker caches
+only those public assets; it never intercepts `/`, `/api/*`, token-bearing
+URLs, or WebSocket traffic.
+
+### Boundary and operations
+
+- This is a **single-user** DSH instance. Sharing the token or login URL gives
+  another person the same identity and session. It is not multi-user support.
+- Caddy binds exactly one LAN/VPN address. Never set `DSH_LAN_IP=0.0.0.0`;
+  the CLI rejects loopback, link-local, and wildcard addresses.
+- The ingress is opt-in. `node deploy/sandbox/sandbox.mjs down` stops Caddy
+  before removing the base project (otherwise the shared network is in use).
+  `mobile-down` stops only Caddy and keeps the CA volume.
+- DSH still runs as the same unprivileged uid and its listener is not published
+  to the host. Caddy is read-only except for its `/data` and `/config`
+  volumes.
+- After `up`, `smoke`, `lifecycle`, or a rebuild, the token/session may be
+  stale. Run `mobile` again (or `mobile-url`) and open the new URL; an old
+  phone tab can otherwise sit on `重新连接中` (`connection.connecting`).
+- `mobile-logs --follow` shows Caddy logs. Access logging is intentionally
+  disabled so tokens do not land in logs.
+
+### Acceptance checks
+
+Run these from a phone or another LAN/VPN device after installing the CA:
+
+1. `https://<host>:8443/` with no cookie redirects to `/login/` (302), and
+   the login page loads without a certificate warning.
+2. A valid token exchange returns 303 and a `Set-Cookie` containing
+   `HttpOnly`, `SameSite=Strict`, and **`Secure`**; `/` then returns 200.
+3. `/manifest.webmanifest`, `/sw.js`, and the 192/512 icons return 200 with
+   the expected content types; the browser offers Install / Add to Home
+   Screen.
+4. The installed app opens standalone, shows the login page, accepts the token,
+   and reaches the workspace. The native **Plugins** page still works.
+5. `https://<host>:8443/api/` is still gated by the DSH owner session; the
+   admin API still requires `X-Admin-Token` as documented above.
+
+The offline suite includes static checks for the manifest, service worker
+scope, Caddyfile, and mobile compose isolation. The Docker-level smoke and
+lifecycle suites still cover the base HTTP sandbox.
 
 ## Adding a plugin at build time
 

@@ -105,11 +105,30 @@ log "$plugin_count image plugin bundles are present in the profile"
 BIND_IP=$(hostname -i | awk '{print $1}')
 [ -n "$BIND_IP" ] || fail "could not resolve a container IPv4 address"
 
+# Optional ingress settings. The base sandbox leaves both empty and keeps its
+# loopback-only HTTP entrypoint. The mobile/PWA layer passes a public HTTPS URL
+# and the Caddy host name; DSH uses them for its printed login URL and for the
+# Host/Origin fence, not for its listener.
+DSH_PUBLIC_URL=${DSH_PUBLIC_URL:-}
+DSH_TRUSTED_HOST=${DSH_TRUSTED_HOST:-}
+dsh_args=(--profile "$PROFILE" --host "$BIND_IP" --port 3080 --no-open)
+if [ -n "$DSH_PUBLIC_URL" ]; then
+  dsh_args+=(--public-url "$DSH_PUBLIC_URL")
+fi
+if [ -n "$DSH_TRUSTED_HOST" ]; then
+  IFS=',' read -r -a trusted_hosts <<< "$DSH_TRUSTED_HOST"
+  for trusted_host in "${trusted_hosts[@]}"; do
+    trusted_host="${trusted_host//[[:space:]]/}"
+    [ -n "$trusted_host" ] && dsh_args+=(--trusted-host "$trusted_host")
+  done
+fi
+
 log "starting DSH on $BIND_IP:3080 (profile $PROFILE)"
+log "public URL: ${DSH_PUBLIC_URL:-<none>}; trusted hosts: ${DSH_TRUSTED_HOST:-<none>}"
 # Keep DSH as PID 1 so docker stop reaches it directly. The startup URL is
 # teed into the shared volume for the smoke container; truncating above means
 # only the latest run's URL is visible.
 exec setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups \
   env HOME="$DSH_HOME" DSH_HOME="$DSH_HOME" TMPDIR=/tmp \
-  dsh --profile "$PROFILE" --host "$BIND_IP" --port 3080 --no-open \
+  dsh "${dsh_args[@]}" \
   > >(tee -a "$LOG") 2>&1

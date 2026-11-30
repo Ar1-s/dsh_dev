@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="DSH 内网工作台登录页。仅在局域网或 VPN 内可用。">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DSH">
+  <title>DSH 内网工作台</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1115;
+      --card: #171b23;
+      --line: #2a3140;
+      --text: #eef2ff;
+      --muted: #a7b0c4;
+      --accent: #6ea8ff;
+      --danger: #ff9b9b;
+      --ok: #8ee0b0;
+    }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(1200px 600px at 50% -10%, #1d2a44 0%, transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      width: min(100%, 420px);
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      padding: 28px 24px;
+      box-shadow: 0 28px 80px rgb(0 0 0 / 35%);
+    }
+    .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+    .brand img { width: 54px; height: 54px; border-radius: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 35%); }
+    h1 { margin: 0; font-size: 1.35rem; letter-spacing: .01em; }
+    .sub { margin: 4px 0 0; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+    .notice {
+      margin: 0 0 20px;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      color: var(--muted);
+      font-size: .82rem;
+      line-height: 1.6;
+      background: rgb(255 255 255 / 2%);
+    }
+    label { display: block; margin-bottom: 8px; font-size: .9rem; color: var(--muted); }
+    input {
+      width: 100%;
+      min-height: 50px;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #0b0e14;
+      color: var(--text);
+      font: inherit;
+      font-size: 16px;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(110 168 255 / 20%); }
+    button {
+      width: 100%;
+      min-height: 50px;
+      margin-top: 14px;
+      border: 0;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #7cb2ff, #4d86e8);
+      color: #08101f;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:disabled { opacity: .65; cursor: wait; }
+    .status { min-height: 1.5em; margin: 12px 0 0; font-size: .84rem; line-height: 1.5; color: var(--muted); }
+    .status[data-kind="error"] { color: var(--danger); }
+    .status[data-kind="ok"] { color: var(--ok); }
+    details { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 16px; color: var(--muted); font-size: .84rem; line-height: 1.7; }
+    summary { cursor: pointer; color: var(--text); font-weight: 600; }
+    details p { margin: 8px 0 0; }
+    details a { color: var(--accent); text-decoration: none; }
+    .install { margin-top: 14px; background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 600; }
+    footer { margin-top: 18px; color: #7e8799; font-size: .74rem; text-align: center; overflow-wrap: anywhere; }
+    @media (prefers-reduced-motion: no-preference) {
+      main { animation: rise .35s ease-out both; }
+      @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">
+      <img src="/icons/icon-192.png" alt="" width="54" height="54">
+      <div>
+        <h1>DSH 内网工作台</h1>
+        <p class="sub">局域网 / VPN 内访问</p>
+      </div>
+    </div>
+
+    <p class="notice">这是单用户工作台。请输入 DSH 启动时打印的 token；token 只用于换取登录 cookie，不会保存在本页。</p>
+
+    <form id="login-form" autocomplete="off">
+      <label for="token">登录 token</label>
+      <input id="token" name="token" type="password" inputmode="text" autocomplete="current-password"
+             autocapitalize="off" spellcheck="false" placeholder="粘贴启动日志里的 token" required>
+      <button id="submit-button" type="submit">登录</button>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </form>
+
+    <button id="install-button" class="install" type="button" hidden>安装到主屏幕</button>
+
+    <details>
+      <summary>如何安装到主屏幕</summary>
+      <p>iPhone：用 Safari 打开本页，点“分享”，选“添加到主屏幕”。</p>
+      <p>Android：用 Chrome 打开本页，点右上角菜单，选“安装应用”或“添加到主屏幕”。</p>
+      <p>微信等内置浏览器不能安装，请先复制链接到系统浏览器。安装说明见 <a href="/install/">/install/</a>。</p>
+    </details>
+
+    <footer id="host"></footer>
+  </main>
+
+  <noscript><p style="text-align:center;color:#ff9b9b">需要启用 JavaScript 才能登录。</p></noscript>
+
+  <script>
+    (function () {
+      'use strict';
+      var form = document.getElementById('login-form');
+      var input = document.getElementById('token');
+      var button = document.getElementById('submit-button');
+      var status = document.getElementById('status');
+      var installButton = document.getElementById('install-button');
+      var host = document.getElementById('host');
+      var deferredPrompt = null;
+
+      host.textContent = location.host;
+
+      function setStatus(message, kind) {
+        status.textContent = message;
+        if (kind) status.setAttribute('data-kind', kind);
+        else status.removeAttribute('data-kind');
+      }
+
+      async function sessionIsValid() {
+        try {
+          var response = await fetch('/', {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'manual'
+          });
+          return response.status === 200;
+        } catch (error) {
+          return false;
+        }
+      }
+
+      async function enterIfLoggedIn() {
+        if (await sessionIsValid()) {
+          location.replace('/');
+          return true;
+        }
+        return false;
+      }
+
+      enterIfLoggedIn();
+
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var token = input.value.trim();
+        if (!token) {
+          setStatus('请输入 token。', 'error');
+          input.focus();
+          return;
+        }
+
+        input.value = '';
+        button.disabled = true;
+        setStatus('正在验证…', 'busy');
+
+        try {
+          var response = await fetch('/?token=' + encodeURIComponent(token), {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'manual'
+          });
+
+          if (response.status === 200 || response.status === 302 || response.status === 303) {
+            if (await enterIfLoggedIn()) return;
+          }
+
+          setStatus('token 无效或已过期。请在容器启动日志中重新获取。', 'error');
+        } catch (error) {
+          setStatus('无法连接服务器。请确认手机已连接内网或 VPN。', 'error');
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      window.addEventListener('beforeinstallprompt', function (event) {
+        event.preventDefault();
+        deferredPrompt = event;
+        installButton.hidden = false;
+      });
+
+      installButton.addEventListener('click', async function () {
+        if (!deferredPrompt) {
+          location.href = '/install/';
+          return;
+        }
+        deferredPrompt.prompt();
+        try { await deferredPrompt.userChoice; } catch (error) {}
+        deferredPrompt = null;
+        installButton.hidden = true;
+      });
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+      }
+    })();
+  </script>
+</body>
+</html>

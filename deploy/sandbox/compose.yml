@@ -24,6 +24,10 @@ services:
       # Empty by default: the T2 admin API answers 503 and DSH still starts.
       # Set a 32+ character value here or in the invoking shell to exercise it.
       DSH_PLUGIN_ADMIN_TOKEN: ${DSH_PLUGIN_ADMIN_TOKEN:-}
+      # Optional HTTPS ingress (mobile/PWA). Both are empty for the base
+      # loopback-only sandbox; the mobile compose project sets them.
+      DSH_PUBLIC_URL: ${DSH_PUBLIC_URL:-}
+      DSH_TRUSTED_HOST: ${DSH_TRUSTED_HOST:-}
     ports:
       - "127.0.0.1:${SANDBOX_PORT:-38080}:3080"
     volumes:

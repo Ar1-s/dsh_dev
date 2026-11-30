@@ -1,0 +1,81 @@
+{
+	admin off
+	auto_https disable_redirects
+	default_sni {$DSH_HOST}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$DSH_HOST}:8443 {
+	tls internal
+
+	@loginNoSlash path /login
+	redir @loginNoSlash /login/ 308
+
+	@login path /login*
+	handle @login {
+		root * /srv/mobile/login
+		try_files {path} /index.html
+		file_server
+		header {
+			Cache-Control "no-store"
+			Referrer-Policy "no-referrer"
+			X-Content-Type-Options "nosniff"
+		}
+	}
+
+	@installNoSlash path /install
+	redir @installNoSlash /install/ 308
+
+	@install path /install*
+	handle @install {
+		root * /srv/mobile/install
+		try_files {path} /index.html
+		file_server
+		header {
+			Cache-Control "no-store"
+			Referrer-Policy "no-referrer"
+			X-Content-Type-Options "nosniff"
+		}
+	}
+
+	handle /manifest.webmanifest {
+		root * /srv/mobile
+		header Content-Type "application/manifest+json"
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	handle /sw.js {
+		root * /srv/mobile
+		header Cache-Control "no-cache"
+		header Service-Worker-Allowed "/"
+		header X-Content-Type-Options "nosniff"
+		file_server
+	}
+
+	handle /icons/* {
+		root * /srv/mobile
+		header Cache-Control "public, max-age=86400"
+		header X-Content-Type-Options "nosniff"
+		file_server
+	}
+
+	@needsLogin {
+		method GET
+		path /
+		not query token=*
+		not header_regexp Cookie "(?i)(?:^|;\s*)dsh-auth[^=]*="
+	}
+	redir @needsLogin /login/ 302
+
+	handle {
+		header >Set-Cookie "(.*)" "$1; Secure;"
+		reverse_proxy dsh:3080 {
+			# Do not override Host: the DSH Host/Origin fence compares the full
+			# authority, and Caddy preserves the incoming Host by default.
+			flush_interval -1
+		}
+	}
+}

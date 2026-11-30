@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="把 DSH 内网工作台安装到手机主屏幕。">
+  <title>安装 DSH 到主屏幕</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <style>
+    :root { color-scheme: dark; --bg:#0f1115; --card:#171b23; --line:#2a3140; --text:#eef2ff; --muted:#a7b0c4; --accent:#6ea8ff; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: max(28px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
+      background: radial-gradient(1000px 500px at 50% -10%, #1d2a44 0%, transparent 60%), var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 560px; margin: 0 auto; }
+    header { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
+    header img { width: 56px; height: 56px; border-radius: 14px; }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .sub { margin: 4px 0 0; color: var(--muted); font-size: .86rem; }
+    section {
+      margin: 16px 0;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+    }
+    h2 { margin: 0 0 8px; font-size: 1rem; }
+    p, ol { margin: 8px 0 0; color: var(--muted); font-size: .9rem; }
+    ol { padding-left: 1.2em; }
+    li { margin: 6px 0; }
+    strong { color: var(--text); }
+    a.button {
+      display: block;
+      margin-top: 18px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #7cb2ff, #4d86e8);
+      color: #08101f;
+      font-weight: 700;
+      text-align: center;
+      text-decoration: none;
+    }
+    code { padding: 2px 6px; border-radius: 6px; background: #0b0e14; color: var(--text); font-size: .84em; }
+    .note { border-left: 3px solid var(--accent); padding-left: 12px; }
+    footer { margin-top: 24px; color: #7e8799; font-size: .76rem; text-align: center; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="/icons/icon-192.png" alt="" width="56" height="56">
+      <div>
+        <h1>安装到主屏幕</h1>
+        <p class="sub">像 App 一样打开，不需要应用商店</p>
+      </div>
+    </header>
+
+    <section>
+      <h2>先确认能安全打开</h2>
+      <p>这是内网 HTTPS 入口，只应从局域网或 VPN 访问。第一次使用前，管理员需要把本机生成的内网根证书装到手机上并设为信任；否则浏览器会提示证书不受信任，PWA 也无法安装。</p>
+      <p class="note">证书只用于这台内网服务器。不要从聊天软件转发 token、证书或登录链接。</p>
+    </section>
+
+    <section>
+      <h2>iPhone / iPad</h2>
+      <ol>
+        <li>用 <strong>Safari</strong> 打开本页（不要用微信内置浏览器）。</li>
+        <li>点底部的“分享”按钮，选择“添加到主屏幕”。</li>
+        <li>确认名称后点“添加”。之后从主屏幕图标打开，第一次会要求输入 token。</li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>Android</h2>
+      <ol>
+        <li>用 <strong>Chrome</strong> 打开本页（不要用微信内置浏览器）。</li>
+        <li>点右上角菜单，选择“安装应用”或“添加到主屏幕”。</li>
+        <li>确认安装。之后从主屏幕图标打开，第一次会要求输入 token。</li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>登录一次就够了</h2>
+      <p>安装后，应用会打开登录页；输入启动日志里的 token 后会换取登录 cookie。iOS 的主屏幕 Web App 与 Safari 使用独立的 cookie 存储，所以要在安装后的窗口里登录一次，Safari 里已登录不代表应用里已登录。</p>
+      <p>登录 cookie 默认 30 天有效；过期后重新输入新的 token 即可。</p>
+    </section>
+
+    <a class="button" href="/login/">打开登录页</a>
+    <footer id="host"></footer>
+  </main>
+  <script>document.getElementById('host').textContent = location.host;</script>
+</body>
+</html>
