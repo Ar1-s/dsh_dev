@@ -1,0 +1,96 @@
+{
+  "capturedAt": "2026-12-03T06:13:19.835Z",
+  "method": "CDP Runtime.evaluate against dsh web at http://127.0.0.1:17400/ (headless Chrome 158)",
+  "boot": {
+    "firstBoot": {
+      "rev": "f5458721450e",
+      "release": {
+        "version": "0.2.2-rc.5",
+        "commit": "3f85d88"
+      },
+      "count": 71
+    },
+    "afterRestart": {
+      "rev": "003d67b270ca",
+      "release": {
+        "version": "0.2.2-rc.5",
+        "commit": "3f85d88"
+      },
+      "count": 71
+    },
+    "managedIdsAbsentFirst": [
+      "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "@deepseek-ai/dsh-client-ui-schedule",
+      "@deepseek-ai/dsh-client-ui-cordis",
+      "@deepseek-ai/dsh-client-ui-account-notifications",
+      "@deepseek-ai/dsh-client-ui-settings-plugins"
+    ],
+    "managedIdsAbsentRestart": [
+      "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "@deepseek-ai/dsh-client-ui-schedule",
+      "@deepseek-ai/dsh-client-ui-cordis",
+      "@deepseek-ai/dsh-client-ui-account-notifications",
+      "@deepseek-ai/dsh-client-ui-settings-plugins"
+    ],
+    "uiSettingsAccountPresentFirst": true,
+    "uiSettingsAccountPresentRestart": true,
+    "uiSettingsPluginInventoryPresentRestart": true,
+    "laserReportPresentRestart": true
+  },
+  "sidebar": {
+    "innerText": "新会话\nCtrl\n+\nAlt\n+\nN\n工作区\n默认工作区\n新会话\n更多",
+    "visibleNavLabels": [
+      "新会话",
+      "工作区",
+      "默认工作区",
+      "新会话",
+      "更多"
+    ],
+    "hasPluginsEntry": false,
+    "hasAutomationEntry": false,
+    "hasCordisEntry": false,
+    "note": "账号菜单 trigger text=更多, aria-label=账号菜单"
+  },
+  "accountMenu": {
+    "triggerText": "更多",
+    "triggerAriaLabel": "账号菜单",
+    "items": [
+      "设置\nCtrl\n+\nAlt\n+\n,",
+      "意见反馈",
+      "登录"
+    ]
+  },
+  "settings": {
+    "selector": "[data-shortcut-modal=\"settings\"]",
+    "tabs": [
+      "通用设置",
+      "模型",
+      "Agent 预设",
+      "激光器工艺结果"
+    ],
+    "hasBuiltinPluginsTab": false,
+    "note": "第四个 tab 由 @local/dsh-laser-report 的 settings.section 注入；不是 ui-settings-plugins 提供。"
+  },
+  "login": {
+    "clickResult": "POST /api/account/startSignIn returned HTTP 200, result.status=signed-out, attempt.phase=initializing, no authUrl",
+    "dialogAfterApprox7s": "登录失败；操作未完成，请重试。",
+    "retryButtons": [
+      "添加 API Key",
+      "重新登录"
+    ],
+    "serverLog": "login-failure-server.log: /auth-api/v0/dsh/auth_init returned status 202, stage=parse-json, errorCode=protocol",
+    "conclusion": "入口可达；无法在本环境完成登录，原因是上游 auth_init 协议不兼容，不是 5-id patch 导致。"
+  },
+  "apiKeyWelcome": {
+    "dialogText": "添加一个 API Key 开始使用；API 密钥 / 稍后配置 / 保存并继续",
+    "actionTaken": "点击稍后配置，未保存任何 key"
+  },
+  "managedBlockMutation": {
+    "payloadPatchBytes": 552,
+    "afterFirstRunPatchBytes": 682,
+    "trigger": "clean profile + browser preview notice → click 继续",
+    "insertedEntry": "ui-settings-general config.welcomeNoticeVersion=2026-09-28.1",
+    "location": "inside the managed block markers",
+    "note": "不影响五个 disabled id 的判定；但升级替换 managed block 时该运行时配置会丢失，建议另开票修复写入位置。"
+  }
+}

@@ -1,0 +1,52 @@
+# dump-config after restart — managed UI entries (line numbers from dump-config-2.yml)
+# command: DSH_HOME=<temp home> dsh --profile v15accept --dump-config
+
+## ui-settings-account (line 475)
+ 473: - id: schedule
+ 474:   name: '@deepseek-ai/dsh-schedule'
+ 475: - id: ui-settings-account
+ 476:   name: '@deepseek-ai/dsh-client-ui-settings-account'
+ 477: # == @deepseek-ai/dsh-web-app, patched by D:\dsh_dev\.cache\v15-accept\home\profiles\v15accept\cordis.patch.yml
+
+## ui-account-notifications (line 478)
+ 476:   name: '@deepseek-ai/dsh-client-ui-settings-account'
+ 477: # == @deepseek-ai/dsh-web-app, patched by D:\dsh_dev\.cache\v15-accept\home\profiles\v15accept\cordis.patch.yml
+ 478: - id: ui-account-notifications
+ 479:   name: '@deepseek-ai/dsh-client-ui-account-notifications'
+ 480:   disabled: true
+
+## ui-plugin-manager (line 592)
+ 590:   name: '@deepseek-ai/dsh-client-ui-settings-models'
+ 591: # == @deepseek-ai/dsh-web-app, patched by D:\dsh_dev\.cache\v15-accept\home\profiles\v15accept\cordis.patch.yml
+ 592: - id: ui-plugin-manager
+ 593:   name: '@deepseek-ai/dsh-client-ui-plugin-manager'
+ 594:   disabled: true
+
+## ui-settings-plugin-inventory (line 596)
+ 594:   disabled: true
+ 595: # == @deepseek-ai/dsh-web-app
+ 596: - id: ui-settings-plugin-inventory
+ 597:   name: '@deepseek-ai/dsh-client-ui-settings-plugin-inventory'
+ 598: - id: ui-conversation
+
+## ui-cordis (line 615)
+ 613:   name: '@deepseek-ai/dsh-client-ui-tool'
+ 614: # == @deepseek-ai/dsh-web-app, patched by D:\dsh_dev\.cache\v15-accept\home\profiles\v15accept\cordis.patch.yml
+ 615: - id: ui-cordis
+ 616:   name: '@deepseek-ai/dsh-client-ui-cordis'
+ 617:   disabled: true
+
+## ui-schedule (line 646)
+ 644:   name: '@deepseek-ai/dsh-client-ui-jobs'
+ 645: # == @deepseek-ai/dsh-web-app, patched by D:\dsh_dev\.cache\v15-accept\home\profiles\v15accept\cordis.patch.yml
+ 646: - id: ui-schedule
+ 647:   name: '@deepseek-ai/dsh-client-ui-schedule'
+ 648:   disabled: true
+
+## ui-settings-plugins (line 665)
+ 663:   name: '@deepseek-ai/dsh-client-ui-settings-session-log'
+ 664: # == @deepseek-ai/dsh-web-app, patched by D:\dsh_dev\.cache\v15-accept\home\profiles\v15accept\cordis.patch.yml
+ 665: - id: ui-settings-plugins
+ 666:   name: '@deepseek-ai/dsh-client-ui-settings-plugins'
+ 667:   disabled: true
+

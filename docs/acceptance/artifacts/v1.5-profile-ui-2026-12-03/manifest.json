@@ -1,0 +1,137 @@
+{
+  "generatedAt": "2026-12-03T06:16:46.592Z",
+  "sourceDir": "D:/dsh_dev/.cache/v15-accept",
+  "note": "Evidence bundle for Ar1-s/dsh_dev#52. Paths and hashes are local to this workspace.",
+  "files": [
+    {
+      "name": "00-sidebar-first-boot.png",
+      "bytes": 40424,
+      "sha256": "e48080911d3010506c3267a90ef92cff055ee6c5bc5cad4ebb198eaabffcbd3b"
+    },
+    {
+      "name": "01-account-menu-first-boot.png",
+      "bytes": 50837,
+      "sha256": "da6775dd2d9b88bb5c447a370163b7eb2cbe1e0cedf5939c9c29e0168f0bcfbb"
+    },
+    {
+      "name": "02-settings-first-boot.png",
+      "bytes": 66824,
+      "sha256": "11f774ebc095f3be9c44a27405579671a68f00c40eefde7943f865c7604ffd0b"
+    },
+    {
+      "name": "03-login-entry-first-boot.png",
+      "bytes": 43031,
+      "sha256": "b19692dbfb3c4519faaae6a1dd0b6745f93dcf68709985bd9d2469dd661f6ed8"
+    },
+    {
+      "name": "04-login-failed.png",
+      "bytes": 41602,
+      "sha256": "112c62166c26dd5646bf34c853ab2ad8dd0fc50816124c7a9bf8027d80f8740d"
+    },
+    {
+      "name": "05-sidebar-after-restart.png",
+      "bytes": 40424,
+      "sha256": "e48080911d3010506c3267a90ef92cff055ee6c5bc5cad4ebb198eaabffcbd3b"
+    },
+    {
+      "name": "06-settings-after-restart.png",
+      "bytes": 67343,
+      "sha256": "e03f3073bed7a6ea52ab9dc5305b3f49186e1e9f5b527c69bf5e04ce3366f36f"
+    },
+    {
+      "name": "07-prior-web-only-5patch-settings.png",
+      "bytes": 62905,
+      "sha256": "79558ca3816110c14bc82ee006fff14edff0ec3794d21de3b7f86127eb6902f9"
+    },
+    {
+      "name": "boot-first.json",
+      "bytes": 38451,
+      "sha256": "0252be461bf364632e7853a145bdcd7fb36eb419acce8bc57dfa8dde5d37888a"
+    },
+    {
+      "name": "boot-id-checks.json",
+      "bytes": 1414,
+      "sha256": "01882ba18859ff2841302753a6a7d8b49eb690c45cf3fa648ca6f52032a97685"
+    },
+    {
+      "name": "boot-restart.json",
+      "bytes": 34329,
+      "sha256": "4dd0c56e9833539e2df8048cad0093e1fb5137973074ff0414354419eab73bc4"
+    },
+    {
+      "name": "dom-first-boot.html",
+      "bytes": 663038,
+      "sha256": "95fbcc54f33ad7ae28080b2a56d34c9e2ad1091cc88e14555da4900b2ba074b8"
+    },
+    {
+      "name": "dom-settings-after-restart.html",
+      "bytes": 671774,
+      "sha256": "1b0111bb2eddaa8afd0f2c08e79e5848a7015cff18b803d3c1f469e6b51eb8c3"
+    },
+    {
+      "name": "dump-config-after-restart.yml",
+      "bytes": 48767,
+      "sha256": "35540987c90e80aa104de260ed4ca916a2ee4cfec265ab8651f9e343405e0cda"
+    },
+    {
+      "name": "dump-config-managed-ui-excerpt.txt",
+      "bytes": 2283,
+      "sha256": "165948679f582447625aefeef7a09b68d4d8d09bbf732408e148d38454b3bf9d"
+    },
+    {
+      "name": "installed-app-metadata.txt",
+      "bytes": 466,
+      "sha256": "b361a7a6ebe43e0cf46b4c12aa09f3e0e54e1c3440208bca38fbfe1864d55dda"
+    },
+    {
+      "name": "login-failure-server.log",
+      "bytes": 789,
+      "sha256": "53b264db0f42f57e5f71480e9325d2b0c2d5f49454131828145abe5529513482"
+    },
+    {
+      "name": "managed-block-mutation.diff",
+      "bytes": 389,
+      "sha256": "93309e7994f94c59514bcc0284d235ec8f5a2a8af8d19f72b164270228f9b3ba"
+    },
+    {
+      "name": "pack-test.log",
+      "bytes": 11944,
+      "sha256": "ed211b1148445dd880ec9bbcb7987caf7f4d9efb081455847931b9ff4e6a5c68"
+    },
+    {
+      "name": "profile-after-first-boot.sha256",
+      "bytes": 2749,
+      "sha256": "5252fa416d93f9a15dfab753979ed13112a0e8b33f01f72fe20cb5f5464bcecf"
+    },
+    {
+      "name": "profile-after-restart.sha256",
+      "bytes": 2749,
+      "sha256": "5252fa416d93f9a15dfab753979ed13112a0e8b33f01f72fe20cb5f5464bcecf"
+    },
+    {
+      "name": "profile-cordis.patch.after-first-run.yml",
+      "bytes": 682,
+      "sha256": "6f316137d5fbc9d4410520a9816b6eefb4df0cb7f880ac2e56adcf4d6618033c"
+    },
+    {
+      "name": "profile-cordis.patch.payload.yml",
+      "bytes": 552,
+      "sha256": "6cbace6e118423aa109ea84a9198b7313873678daa48ee3404e22f79f2d6d490"
+    },
+    {
+      "name": "profile-cordis.yml",
+      "bytes": 223,
+      "sha256": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e"
+    },
+    {
+      "name": "profile-package.json",
+      "bytes": 347,
+      "sha256": "555a0046404f903437567de03c916ac9a2d12e7b43e342c20dacfe1a7655e953"
+    },
+    {
+      "name": "visible-ui-observations.json",
+      "bytes": 3417,
+      "sha256": "a13bdd1618dcb4092c804afebfda3ea0632dca9248836129fb1ddf96a985e799"
+    }
+  ]
+}

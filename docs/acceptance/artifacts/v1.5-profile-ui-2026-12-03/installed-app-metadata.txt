@@ -1,0 +1,5 @@
+app.asar path=C:\Users\s0364\AppData\Local\Programs\DeepSeek Harness\resources\app.asar
+app.asar bytes=209083008 mtime=2026-11-18T19:34:12+08:00 sha256=5EC8ACD9E72B93B6680C953C1BE44A729FD3A5170E472E8025690A1713D20F69
+dsh.cmd path=C:\Users\s0364\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd
+dsh.cmd bytes=243 mtime=2026-11-18T19:34:12+08:00 sha256=C6C38BE7F9F66A7BFB96D5AC9490618F9713DF5FFB552CB7E66B831AFFB20AB9
+dsh --version=0.2.2-rc.5

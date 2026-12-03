@@ -1,0 +1,30 @@
+[deepseek-account] response rejected {
+  path: '/auth-api/v0/dsh/auth_init',
+  status: 202,
+  stage: 'parse-json',
+  code: undefined,
+  bizCode: undefined,
+  issues: undefined,
+  errorCode: 'protocol'
+}
+[deepseek-account] sign-in failed { errorCode: 'protocol' }
+[deepseek-account] response rejected {
+  path: '/auth-api/v0/dsh/auth_init',
+  status: 202,
+  stage: 'parse-json',
+  code: undefined,
+  bizCode: undefined,
+  issues: undefined,
+  errorCode: 'protocol'
+}
+[deepseek-account] sign-in failed { errorCode: 'protocol' }
+[deepseek-account] response rejected {
+  path: '/auth-api/v0/dsh/auth_init',
+  status: 202,
+  stage: 'parse-json',
+  code: undefined,
+  bizCode: undefined,
+  issues: undefined,
+  errorCode: 'protocol'
+}
+[deepseek-account] sign-in failed { errorCode: 'protocol' }

@@ -1,0 +1,47 @@
+{
+  "firstBoot": {
+    "rev": "f5458721450e",
+    "release": {
+      "version": "0.2.2-rc.5",
+      "commit": "3f85d88"
+    },
+    "count": 71,
+    "managedIdsPresent": [],
+    "managedIdsAbsent": [
+      "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "@deepseek-ai/dsh-client-ui-schedule",
+      "@deepseek-ai/dsh-client-ui-cordis",
+      "@deepseek-ai/dsh-client-ui-account-notifications",
+      "@deepseek-ai/dsh-client-ui-settings-plugins"
+    ],
+    "uiSettingsAccountPresent": true,
+    "uiSettingsPluginInventoryPresent": true,
+    "laserReportPresent": true
+  },
+  "afterRestart": {
+    "rev": "003d67b270ca",
+    "release": {
+      "version": "0.2.2-rc.5",
+      "commit": "3f85d88"
+    },
+    "count": 71,
+    "managedIdsPresent": [],
+    "managedIdsAbsent": [
+      "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "@deepseek-ai/dsh-client-ui-schedule",
+      "@deepseek-ai/dsh-client-ui-cordis",
+      "@deepseek-ai/dsh-client-ui-account-notifications",
+      "@deepseek-ai/dsh-client-ui-settings-plugins"
+    ],
+    "uiSettingsAccountPresent": true,
+    "uiSettingsPluginInventoryPresent": true,
+    "laserReportPresent": true
+  },
+  "managedIds": [
+    "@deepseek-ai/dsh-client-ui-plugin-manager",
+    "@deepseek-ai/dsh-client-ui-schedule",
+    "@deepseek-ai/dsh-client-ui-cordis",
+    "@deepseek-ai/dsh-client-ui-account-notifications",
+    "@deepseek-ai/dsh-client-ui-settings-plugins"
+  ]
+}
