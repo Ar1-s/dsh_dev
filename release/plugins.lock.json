@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "baseVersion": "0.2.2-rc.5",
+  "plugins": [
+    {
+      "name": "@deepseek-ai/dsh-base",
+      "version": "0.2.2-rc.5",
+      "enabled": true,
+      "source": {
+        "type": "builtin",
+        "ref": "desktop:0.2.2-rc.5"
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-app",
+      "version": "0.2.2-rc.5",
+      "enabled": true,
+      "source": {
+        "type": "builtin",
+        "ref": "desktop:0.2.2-rc.5"
+      }
+    },
+    {
+      "name": "@local/dsh-laser-report",
+      "version": "0.2.0",
+      "enabled": true,
+      "source": {
+        "type": "file",
+        "ref": "vendor/local-dsh-laser-report-0.2.0.tgz",
+        "sha256": "6396303343ca4f68e843837f14f27431cf464572d8de5b4541b49df50a4f02a2"
+      }
+    }
+  ]
+}

@@ -4,9 +4,10 @@
 gate that fails fast when a plugin cannot legally or technically ship in the
 v1.5 desktop payload.
 
-Issue #49 implements the lock contract and the scan/preflight command. The
-deterministic `plan` and `build` commands live in #51 and are deliberately not
-part of this command yet.
+Issue #49 implements the lock contract and the scan/preflight command. Issue
+#50 adds the release-grade laser tarball and its manifest. The deterministic
+`plan` and `build` commands live in #51 and are deliberately not part of this
+command yet.
 
 ## Usage
 
@@ -30,6 +31,28 @@ Exit codes:
 The command never writes files and never uses the network. Tests enforce both by
 running it in a temporary directory with network primitives patched and comparing
 a before/after tree snapshot.
+
+## Laser release tarball
+
+`pack-laser.mjs` builds the internal laser plugin tarball from a git ref. It
+reads every file from the commit's blobs, never from the worktree, so a local
+green-shield (TSD) encryption of `.py`/`.md` cannot leak into the archive. The
+packer rejects any blob containing the `%TSD-Header-###%` marker and requires
+`python/laser.py` to start with the plaintext Python coding line.
+
+```sh
+node deploy/pack/pack-laser.mjs --repo ../file_analysis --ref v0.2.0
+```
+
+Outputs in `deploy/pack/vendor/`:
+
+- `local-dsh-laser-report-0.2.0.tgz`
+- `local-dsh-laser-report-0.2.0.manifest.json` (tgz sha256, size, license,
+  engines, pythonDeps, git ref/commit, and per-file size/sha256)
+
+The archive is byte-reproducible: entries are sorted, mtime is 0, mode is 0644,
+uid/gid are 0, uname/gname are empty, and the gzip header carries no timestamp.
+Build twice and compare the tgz sha256 before updating `release/plugins.lock.json`.
 
 ## Lock schema
 
@@ -162,5 +185,5 @@ npm test
 ```
 
 The suite uses `node:test` and builds deterministic fixture tarballs in a
-temporary directory. It does not touch `deploy/sandbox` or the production
-`release/` directory.
+temporary directory. It reads `release/plugins.lock.json` read-only and does not
+write to `release/` or `deploy/sandbox`.

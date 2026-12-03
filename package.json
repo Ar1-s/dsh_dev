@@ -4,8 +4,9 @@
   "private": true,
   "description": "DSH internal deployment and plugin development",
   "scripts": {
-    "test": "node --test deploy/pack/test/scan.test.mjs",
-    "pack:scan": "node deploy/pack/cli.mjs scan"
+    "test": "node --test \"deploy/pack/test/*.test.mjs\"",
+    "pack:scan": "node deploy/pack/cli.mjs scan",
+    "pack:laser": "node deploy/pack/pack-laser.mjs"
   },
   "engines": {
     "node": ">=22"

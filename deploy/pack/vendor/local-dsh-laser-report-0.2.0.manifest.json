@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "name": "@local/dsh-laser-report",
+  "version": "0.2.0",
+  "source": {
+    "type": "file",
+    "ref": "vendor/local-dsh-laser-report-0.2.0.tgz",
+    "sha256": "6396303343ca4f68e843837f14f27431cf464572d8de5b4541b49df50a4f02a2"
+  },
+  "sizeBytes": 98948,
+  "license": "UNLICENSED",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5",
+    "node": ">=22"
+  },
+  "pythonDeps": [
+    "openpyxl>=3.1.5",
+    "Pillow>=12.3.0"
+  ],
+  "git": {
+    "ref": "v0.2.0",
+    "tag": "25e4b517c75cfa1dd1aa9c93b9bfc8b73529bb5a",
+    "commit": "7ee5e2bdbfcce65f8817560dee0f58c3e8e01281"
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "size": 25382,
+      "sha256": "5edca250fef09863209fccb0836b49707bb34db7b81e8271b3b3302e1b7c397c"
+    },
+    {
+      "path": "client.js",
+      "size": 31087,
+      "sha256": "dd1785eabd1e4b9b499388e58d9203b47f9e93dc5f1f09fd24aac49ab19e13de"
+    },
+    {
+      "path": "cordis.patch.yml",
+      "size": 88,
+      "sha256": "cf2619d4dbc3808f85f85d2c9883941de399dcf21fa0c9dab8fea45c880e5141"
+    },
+    {
+      "path": "icon.svg",
+      "size": 747,
+      "sha256": "a595842e49f5f147a10fae0ea25d8dc93292560cd826b21808f805210d776274"
+    },
+    {
+      "path": "index.js",
+      "size": 88228,
+      "sha256": "69a856999bd34f1fc269edd18ed194fbd419efc12d2992c10d5a7914309d94e0"
+    },
+    {
+      "path": "lib/hand-sheet.js",
+      "size": 9422,
+      "sha256": "7d417ca5f0e19b5c30a77bb1cf4fdb590bc936f88824d387e2a7ce21f73f3bcd"
+    },
+    {
+      "path": "lib/hand.js",
+      "size": 3903,
+      "sha256": "b0f0ae3430e0e28811192005125101bdebc8829c241d1dcfa457f9aba317bdfb"
+    },
+    {
+      "path": "lib/layout.js",
+      "size": 3561,
+      "sha256": "ba81dac32933473f91890a38bb27bdd67d922f2bbdafd2472ff86b2ffe3e2504"
+    },
+    {
+      "path": "lib/power.js",
+      "size": 3366,
+      "sha256": "4e8cddba3a56f0a0694db8d9c5859bee104377e8ec0e72dd0d2ef683749a1291"
+    },
+    {
+      "path": "lib/python.js",
+      "size": 3859,
+      "sha256": "0f8455b1da86c730c3a8daab80e744f3d7055eed7b34165d4c9c72e09b1a9dad"
+    },
+    {
+      "path": "lib/recent.js",
+      "size": 4509,
+      "sha256": "11ff0af9c4ca9eedfe8f1f783ad90345e91c3b6b676dcf1259a7f9e85b785214"
+    },
+    {
+      "path": "lib/review.js",
+      "size": 17795,
+      "sha256": "1c69bc28dc8a56f441fb0255f649fcdfaffcbfcdfd11c7ac77c1a27617273f80"
+    },
+    {
+      "path": "lib/rules.js",
+      "size": 4168,
+      "sha256": "ffaa1e200231dd6be2bb234204c428d4a69fbb41dde862f2585337241a9001ad"
+    },
+    {
+      "path": "lib/scan.js",
+      "size": 5026,
+      "sha256": "fbd0ba15cda2f87264f8fb67a138823ba4e89e5c4bb4f5fa0ae304b078951c3f"
+    },
+    {
+      "path": "lib/vision.js",
+      "size": 21524,
+      "sha256": "cb2e0c64db7330bd1f62fb1ce6677c5d2797df2a7f28bc65eca04a82b662a161"
+    },
+    {
+      "path": "locale/en.json",
+      "size": 349,
+      "sha256": "dc5a13e1b2c7daa2ce4c89467d4c23aaf9545cbeebab0f77ae489200bbe23b32"
+    },
+    {
+      "path": "locale/zh.json",
+      "size": 358,
+      "sha256": "fa8cb05573f3ed82cf61334678d5216be3521c99a5342e6e68b915334d0e7dc5"
+    },
+    {
+      "path": "package.json",
+      "size": 857,
+      "sha256": "3b3c8f932928f71f6e113fcc72d453404a7e368387b4017af4a5f8237195abc3"
+    },
+    {
+      "path": "python/laser.py",
+      "size": 93447,
+      "sha256": "56e9bb202d95cf8fc74c04215a9b7a4b75ef7ead12d19b68e0dd002d14eb683d"
+    }
+  ]
+}
