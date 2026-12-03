@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +42,106 @@ export function findCsc() {
   );
 }
 
+function align4(value) {
+  return (value + 3) & ~3;
+}
+
+function rvaToOffset(buffer, peOffset, sectionCount, optionalSize, rva) {
+  const sectionTable = peOffset + 24 + optionalSize;
+  for (let index = 0; index < sectionCount; index += 1) {
+    const section = sectionTable + index * 40;
+    const virtualSize = buffer.readUInt32LE(section + 8);
+    const virtualAddress = buffer.readUInt32LE(section + 12);
+    const rawSize = buffer.readUInt32LE(section + 16);
+    const rawPointer = buffer.readUInt32LE(section + 20);
+    const span = Math.max(virtualSize, rawSize);
+    if (rva >= virtualAddress && rva < virtualAddress + span) {
+      return rawPointer + (rva - virtualAddress);
+    }
+  }
+  throw new Error("RVA 不在任何节内：" + rva);
+}
+
+function guidOffset(buffer) {
+  if (buffer.length < 0x40 || buffer.readUInt16LE(0) !== 0x5a4d) {
+    throw new Error("不是 PE 文件：缺少 MZ 头");
+  }
+  const peOffset = buffer.readUInt32LE(0x3c);
+  if (buffer.readUInt32LE(peOffset) !== 0x00004550) {
+    throw new Error("不是 PE 文件：缺少 PE 签名");
+  }
+  const sectionCount = buffer.readUInt16LE(peOffset + 6);
+  const optionalSize = buffer.readUInt16LE(peOffset + 20);
+  const optional = peOffset + 24;
+  const magic = buffer.readUInt16LE(optional);
+  const isPlus = magic === 0x20b;
+  if (magic !== 0x10b && !isPlus) {
+    throw new Error("不支持的 PE 可选头 magic：" + magic.toString(16));
+  }
+  const directoryOffset = optional + (isPlus ? 112 : 96);
+  const directoryCount = buffer.readUInt32LE(optional + (isPlus ? 108 : 92));
+  if (directoryCount <= 14) {
+    throw new Error("PE 文件没有 CLI 数据目录");
+  }
+  const cliRva = buffer.readUInt32LE(directoryOffset + 14 * 8);
+  if (!cliRva) {
+    throw new Error("PE 文件没有 CLI 头");
+  }
+  const cliOffset = rvaToOffset(
+    buffer,
+    peOffset,
+    sectionCount,
+    optionalSize,
+    cliRva,
+  );
+  const metadataRva = buffer.readUInt32LE(cliOffset + 8);
+  const metadataOffset = rvaToOffset(
+    buffer,
+    peOffset,
+    sectionCount,
+    optionalSize,
+    metadataRva,
+  );
+  if (buffer.readUInt32LE(metadataOffset) !== 0x424a5342) {
+    throw new Error("元数据签名不是 BSJB");
+  }
+  const versionLength = buffer.readUInt32LE(metadataOffset + 12);
+  let cursor = metadataOffset + 16 + align4(versionLength);
+  const streamCount = buffer.readUInt16LE(cursor + 2);
+  cursor += 4;
+  for (let index = 0; index < streamCount; index += 1) {
+    const streamOffset = buffer.readUInt32LE(cursor);
+    let nameEnd = cursor + 8;
+    while (nameEnd < buffer.length && buffer[nameEnd] !== 0) nameEnd += 1;
+    const name = buffer.toString("utf8", cursor + 8, nameEnd);
+    const headerLength = 8 + align4(nameEnd - (cursor + 8) + 1);
+    if (name === "#GUID") {
+      if (buffer.readUInt32LE(cursor + 4) < 16) {
+        throw new Error("#GUID 流不足 16 字节");
+      }
+      return metadataOffset + streamOffset;
+    }
+    cursor += headerLength;
+  }
+  throw new Error("元数据里找不到 #GUID 流");
+}
+
+/**
+ * 把 .NET Framework csc（无 /deterministic）的产物变成可复现文件：
+ * PE 时间戳归零，MVID 用归零后全文的 SHA-256 前 16 字节填充。
+ * 安装器不签名，MVID 只参与程序集标识，不影响运行。
+ */
+export function normalizeWrapperBinary(input) {
+  const buffer = Buffer.from(input);
+  const peOffset = buffer.readUInt32LE(0x3c);
+  const mvid = guidOffset(buffer);
+  buffer.writeUInt32LE(0, peOffset + 8);
+  buffer.fill(0, mvid, mvid + 16);
+  const digest = createHash("sha256").update(buffer).digest();
+  digest.copy(buffer, mvid, 0, 16);
+  return buffer;
+}
+
 export function buildWrapper({ out, testBuild = false, csc = findCsc() } = {}) {
   if (!out) throw new Error("buildWrapper 需要 out");
   mkdirSync(dirname(out), { recursive: true });
@@ -70,6 +171,7 @@ export function buildWrapper({ out, testBuild = false, csc = findCsc() } = {}) {
         (result.stderr || ""),
     );
   }
+  writeFileSync(out, normalizeWrapperBinary(readFileSync(out)));
   return out;
 }
 

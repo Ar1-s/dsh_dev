@@ -4,7 +4,7 @@ export function sizeMB(sizeBytes) {
   return Math.round((sizeBytes / (1024 * 1024)) * 10) / 10;
 }
 
-export function buildInstallManifest({ baseVersion, report, profileDigest }) {
+export function buildInstallManifest({ baseVersion, report, profileDigest, installer = INSTALLER }) {
   const plugins = report.plugins
     .filter((plugin) => plugin.enabled)
     .map((plugin) => ({
@@ -22,7 +22,7 @@ export function buildInstallManifest({ baseVersion, report, profileDigest }) {
     schemaVersion: 1,
     release: RELEASE_VERSION,
     baseVersion,
-    installer: { ...INSTALLER },
+    installer: { ...installer },
     profileDigest,
     plugins,
     internalOnly: true,

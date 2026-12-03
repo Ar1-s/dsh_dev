@@ -57,7 +57,7 @@ async function fixDeterministicTimes(root) {
   for (const dir of dirs) await utimes(dir, 0, 0);
 }
 
-export async function buildPayload({ lock, vendorDir, outDir, cwd }) {
+export async function buildPayload({ lock, vendorDir, outDir, cwd, installer }) {
   assertReleaseBaseVersion(lock.baseVersion);
 
   const resolvedOut = resolve(outDir);
@@ -77,6 +77,7 @@ export async function buildPayload({ lock, vendorDir, outDir, cwd }) {
     baseVersion: lock.baseVersion,
     report,
     profileDigest,
+    ...(installer ? { installer } : {}),
   });
 
   const payload = new Map();
