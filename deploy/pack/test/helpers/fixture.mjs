@@ -86,7 +86,7 @@ export function laserPackage(overrides = {}) {
 }
 
 export async function createProject() {
-  const root = await mkdtemp(join(tmpdir(), "dsh-pack-scan-"));
+  const root = await mkdtemp(join(tmpdir(), "dsh-pack-test-"));
   const vendor = join(root, "vendor");
   await mkdir(vendor, { recursive: true });
   const guard = join(root, "network-guard.cjs");
@@ -100,11 +100,12 @@ export async function addTgz(project, filename, files) {
   return {
     ref: "vendor/" + filename,
     sha256: sha256(data),
+    sha512Base64: createHash("sha512").update(data).digest("base64"),
     sizeBytes: data.length,
   };
 }
 
-export function validLock(laser, overrides = {}) {
+export function validLock(laser, overrides = {}, fileVersion = "0.2.0") {
   return {
     schemaVersion: 1,
     baseVersion: BASE,
@@ -117,7 +118,7 @@ export function validLock(laser, overrides = {}) {
           ref: laser.ref,
           sha256: laser.sha256,
         },
-        version: "0.2.0",
+        version: fileVersion,
         enabled: true,
       },
     ],
@@ -131,24 +132,28 @@ export async function writeLock(project, lock, name = "plugins.lock.json") {
   return path;
 }
 
-export function runScan(project, lockPath, args = [], env = {}) {
-  return spawnSync(
-    process.execPath,
-    [CLI, "scan", "--lock", lockPath, "--vendor", project.vendor, ...args],
-    {
-      cwd: project.root,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        NODE_OPTIONS: [
-          process.env.NODE_OPTIONS,
-          '--require "' + project.guard.replaceAll("\\", "/") + '"',
-        ]
-          .filter(Boolean)
-          .join(" "),
-        ...env,
-      },
+export function runCli(project, args, env = {}) {
+  return spawnSync(process.execPath, [CLI, ...args], {
+    cwd: project.root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      NODE_OPTIONS: [
+        process.env.NODE_OPTIONS,
+        '--require "' + project.guard.replaceAll("\\", "/") + '"',
+      ]
+        .filter(Boolean)
+        .join(" "),
+      ...env,
     },
+  });
+}
+
+export function runScan(project, lockPath, args = [], env = {}) {
+  return runCli(
+    project,
+    ["scan", "--lock", lockPath, "--vendor", project.vendor, ...args],
+    env,
   );
 }
 

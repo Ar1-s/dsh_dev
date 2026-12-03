@@ -6,6 +6,8 @@
   "scripts": {
     "test": "node --test \"deploy/pack/test/*.test.mjs\"",
     "pack:scan": "node deploy/pack/cli.mjs scan",
+    "pack:plan": "node deploy/pack/cli.mjs plan --lock release/plugins.lock.json --out .cache/v15-pack/plan.json",
+    "pack:build": "node deploy/pack/cli.mjs build --lock release/plugins.lock.json --out .cache/v15-pack/out --offline",
     "pack:laser": "node deploy/pack/pack-laser.mjs"
   },
   "engines": {
