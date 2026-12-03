@@ -13,6 +13,17 @@ internal static class TestDouble
 
         if (string.Equals(name, "DeepSeek Harness.exe", StringComparison.OrdinalIgnoreCase))
         {
+            if (Environment.GetEnvironmentVariable("DSH_TEST_STANDIN_HOLD") == "1")
+            {
+                File.AppendAllText(
+                    Path.Combine(dir, "app-hold.log"),
+                    DateTime.UtcNow.ToString("o") + "|" +
+                        System.Diagnostics.Process.GetCurrentProcess().Id + "\n",
+                    new UTF8Encoding(false));
+                System.Threading.Thread.Sleep(120000);
+                return 0;
+            }
+
             File.AppendAllText(
                 Path.Combine(dir, "app-launched.log"),
                 DateTime.UtcNow.ToString("o") + "|" + Environment.CurrentDirectory + "|" + string.Join(" ", args) + "\n",

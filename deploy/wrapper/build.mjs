@@ -12,6 +12,7 @@ const SOURCES = [
   "Shortcuts.cs",
   "Log.cs",
   "Manifest.cs",
+  "YamlValidator.cs",
 ];
 
 export function findCsc() {

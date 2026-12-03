@@ -26,6 +26,25 @@ namespace DshInstaller
         public string notAfter;
     }
 
+    public sealed class PluginSource
+    {
+        public string type;
+        public string @ref;
+        public string sha256;
+    }
+
+    public sealed class PluginInfo
+    {
+        public string name;
+        public string version;
+        public PluginSource source;
+        public bool enabled;
+        public string license;
+        public System.Collections.Generic.Dictionary<string, object> engines;
+        public double sizeMB;
+        public string[] pythonDeps;
+    }
+
     public sealed class InstallManifest
     {
         public int schemaVersion;
@@ -33,6 +52,7 @@ namespace DshInstaller
         public string baseVersion;
         public InstallerInfo installer;
         public string profileDigest;
+        public PluginInfo[] plugins;
         public bool internalOnly;
 
         public static InstallManifest Load(string payloadDirectory)
@@ -134,6 +154,77 @@ namespace DshInstaller
             if (!internalOnly)
             {
                 throw new WrapperException(2, "install-manifest.json 缺少 internalOnly=true");
+            }
+
+            ValidatePlugins();
+        }
+
+        private void ValidatePlugins()
+        {
+            if (plugins == null || plugins.Length == 0)
+            {
+                throw new WrapperException(2, "install-manifest.json 缺少 plugins");
+            }
+
+            int enabledFilePlugins = 0;
+            foreach (PluginInfo plugin in plugins)
+            {
+                if (plugin == null)
+                {
+                    throw new WrapperException(2, "install-manifest.json 的 plugins 包含空项");
+                }
+
+                if (string.IsNullOrEmpty(plugin.name))
+                {
+                    throw new WrapperException(2, "install-manifest.json 的插件项缺少 name");
+                }
+
+                if (plugin.name.IndexOf("..", StringComparison.Ordinal) >= 0 || Path.IsPathRooted(plugin.name))
+                {
+                    throw new WrapperException(2, "插件名不能是越界的路径：" + plugin.name);
+                }
+
+                if (string.IsNullOrEmpty(plugin.version))
+                {
+                    throw new WrapperException(2, "install-manifest.json 的插件 " + plugin.name + " 缺少 version");
+                }
+
+                if (plugin.source == null)
+                {
+                    throw new WrapperException(2, "install-manifest.json 的插件 " + plugin.name + " 缺少 source");
+                }
+
+                if (plugin.source.type != "builtin" && plugin.source.type != "file")
+                {
+                    throw new WrapperException(
+                        2,
+                        "install-manifest.json 的插件 " + plugin.name + " 的 source.type 非法");
+                }
+
+                if (string.IsNullOrEmpty(plugin.source.@ref))
+                {
+                    throw new WrapperException(2, "install-manifest.json 的插件 " + plugin.name + " 缺少 source.ref");
+                }
+
+                if (plugin.source.type == "file")
+                {
+                    if (!IsSha256Hex(plugin.source.sha256))
+                    {
+                        throw new WrapperException(
+                            2,
+                            "install-manifest.json 的插件 " + plugin.name + " 的 source.sha256 非法");
+                    }
+
+                    if (plugin.enabled)
+                    {
+                        enabledFilePlugins++;
+                    }
+                }
+            }
+
+            if (enabledFilePlugins == 0)
+            {
+                throw new WrapperException(2, "install-manifest.json 中没有启用的文件插件");
             }
         }
 

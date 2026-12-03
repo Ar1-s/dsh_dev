@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -236,13 +237,11 @@ namespace DshInstaller
                 throw new WrapperException(2, "安装包缺少 payload 目录");
             }
 
-            if (!layout.TestMode)
+            List<string> running = FindRunningApplications();
+            if (running.Count > 0)
             {
-                Process[] running = Process.GetProcessesByName("DeepSeek Harness");
-                if (running.Length > 0)
-                {
-                    throw new WrapperException(7, "DeepSeek Harness 正在运行，请先关闭应用后重试");
-                }
+                log.Warn("检测到正在运行的 DeepSeek Harness：" + string.Join("；", running.ToArray()));
+                throw new WrapperException(7, "DeepSeek Harness 正在运行，请先关闭应用后重试");
             }
 
             string appParent = Path.GetDirectoryName(layout.AppDirectory);
@@ -264,6 +263,39 @@ namespace DshInstaller
 
             log.Info("运行环境检查通过；目标磁盘剩余 " +
                 (drive.AvailableFreeSpace / (1024L * 1024L)).ToString(CultureInfo.InvariantCulture) + " MB");
+        }
+
+        private List<string> FindRunningApplications()
+        {
+            List<string> matches = new List<string>();
+            foreach (Process process in Process.GetProcessesByName("DeepSeek Harness"))
+            {
+                try
+                {
+                    if (!layout.TestMode)
+                    {
+                        matches.Add(process.ProcessName);
+                        continue;
+                    }
+
+                    string path = process.MainModule.FileName;
+                    if (path != null &&
+                        path.StartsWith(layout.TestRoot + "\\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matches.Add(path);
+                    }
+                }
+                catch (Exception)
+                {
+                    // 读不到进程路径时忽略；测试模式只认 test-root 内的进程。
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+
+            return matches;
         }
 
         private static void EnsureWritableDirectory(string directory)

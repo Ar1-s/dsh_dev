@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmod,
   copyFile,
   cp,
   mkdir,
@@ -30,6 +31,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const WRAPPER_ROOT = resolve(HERE, "..");
 const OFFICIAL_NAME = "deepseek-harness-0.2.2-rc.5-win-x64.exe";
 const TGZ_NAME = "local-dsh-laser-report-0.2.0.tgz";
+const UPGRADE_TGZ_NAME = "local-dsh-laser-report-0.2.1.tgz";
 const SECRET = "SECRET-KEY-MUST-NOT-BE-LOGGED";
 
 export { SECRET };
@@ -102,12 +104,18 @@ function mkdirSyncDirname(path) {
   mkdirSync(dirname(path), { recursive: true });
 }
 
-export async function buildTemplate() {
-  const template = await mkdtemp(join(tmpdir(), "dsh-wrapper-template-"));
+async function buildPayloadInto(destDir, { tgzName, laserVersion, lockVersion }) {
   const project = await createProject();
   try {
-    const laser = await addTgz(project, TGZ_NAME, laserPackage());
-    const lockPath = await writeLock(project, validLock(laser));
+    const laser = await addTgz(
+      project,
+      tgzName,
+      laserPackage(laserVersion ? { version: laserVersion } : {}),
+    );
+    const lockPath = await writeLock(
+      project,
+      validLock(laser, {}, lockVersion || "0.2.0"),
+    );
     const out = join(project.root, "out");
     const result = runCli(project, [
       "build",
@@ -124,12 +132,38 @@ export async function buildTemplate() {
         "payload build 失败：\n" + (result.stdout || "") + (result.stderr || ""),
       );
     }
-    await cp(join(out, "payload"), join(template, "payload"), {
-      recursive: true,
-    });
+    await cp(join(out, "payload"), destDir, { recursive: true });
   } finally {
     await cleanup(project);
   }
+}
+
+async function buildUpgradePayload(destDir) {
+  await buildPayloadInto(destDir, {
+    tgzName: UPGRADE_TGZ_NAME,
+    laserVersion: "0.2.1",
+    lockVersion: "0.2.1",
+  });
+
+  const manifestPath = join(destDir, "install-manifest.json");
+  const manifest = await readJson(manifestPath);
+  manifest.release = "1.5.1";
+
+  const packagePath = join(destDir, "profile", "package.json");
+  const profilePackage = await readJson(packagePath);
+  profilePackage.version = "1.5.1";
+  await writeFile(packagePath, JSON.stringify(profilePackage, null, 2) + "\n");
+
+  manifest.profileDigest = await digestProfile(join(destDir, "profile"));
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+}
+
+export async function buildTemplate() {
+  const template = await mkdtemp(join(tmpdir(), "dsh-wrapper-template-"));
+  await buildPayloadInto(join(template, "payload"), {
+    tgzName: TGZ_NAME,
+  });
+  await buildUpgradePayload(join(template, "payload-1.5.1"));
 
   const csc = findCsc();
   buildWrapper({ out: join(template, "prod.exe"), csc });
@@ -139,17 +173,17 @@ export async function buildTemplate() {
   return {
     template,
     payloadDir: join(template, "payload"),
+    upgradePayloadDir: join(template, "payload-1.5.1"),
     prodExe: join(template, "prod.exe"),
     testExe: join(template, "test.exe"),
     doubleExe: join(template, "double.exe"),
   };
 }
 
-export async function prepareCase(template) {
-  const root = await mkdtemp(join(tmpdir(), "dsh-wrapper-test-"));
-  const pkg = join(root, "pkg");
+async function stagePackage(template, root, name, payloadDir) {
+  const pkg = join(root, name);
   await mkdir(join(pkg, "official"), { recursive: true });
-  await cp(template.payloadDir, join(pkg, "payload"), { recursive: true });
+  await cp(payloadDir, join(pkg, "payload"), { recursive: true });
 
   const official = join(pkg, "official", OFFICIAL_NAME);
   await copyFile(template.doubleExe, official);
@@ -166,6 +200,22 @@ export async function prepareCase(template) {
 
   await copyFile(template.testExe, join(pkg, "Install-DSH-v1.5.exe"));
   await copyFile(template.prodExe, join(pkg, "Install-DSH-v1.5-prod.exe"));
+
+  return { pkg, official, manifestPath };
+}
+
+export async function prepareCase(template) {
+  const root = await mkdtemp(join(tmpdir(), "dsh-wrapper-test-"));
+  const staged = await stagePackage(template, root, "pkg", template.payloadDir);
+  const staged2 = await stagePackage(
+    template,
+    root,
+    "pkg2",
+    template.upgradePayloadDir,
+  );
+  const pkg = staged.pkg;
+  const official = staged.official;
+  const manifestPath = staged.manifestPath;
 
   const dshHome = join(root, "home", ".dsh");
   await mkdir(join(dshHome, "credentials"), { recursive: true });
@@ -203,29 +253,42 @@ export async function prepareCase(template) {
     manifestPath,
     official,
     standinLog: join(pkg, "official", "standin.log"),
+    pkg2: staged2.pkg,
+    official2: staged2.official,
+    manifestPath2: staged2.manifestPath,
+    standinLog2: join(staged2.pkg, "official", "standin.log"),
   };
 }
 
 export function runWrapper(ctx, options = {}) {
+  const pkg = options.pkg || ctx.pkg;
   const binary = options.prod ? "Install-DSH-v1.5-prod.exe" : "Install-DSH-v1.5.exe";
   const args = options.args || [
     "/S",
     "/test-mode",
     "/test-root=" + ctx.root,
   ];
-  return spawnSync(join(ctx.pkg, binary), args, {
+  return spawnSync(join(pkg, binary), args, {
     encoding: "utf8",
     timeout: 120000,
     env: { ...process.env, ...(options.env || {}) },
   });
 }
 
-export async function standinInvocations(ctx) {
-  if (!existsSync(ctx.standinLog)) return [];
-  const text = await readFile(ctx.standinLog, "utf8");
+export async function standinInvocations(ctx, pkg = ctx.pkg) {
+  const logPath = join(pkg, "official", "standin.log");
+  if (!existsSync(logPath)) return [];
+  const text = await readFile(logPath, "utf8");
   const lines = text.split(/\r?\n/);
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   return lines;
+}
+
+function installLogKey(name) {
+  const match = /^install-(\d{8}-\d{6})(?:-(\d+))?\.log$/.exec(name);
+  if (!match) return name;
+  const suffix = Number(match[2] || 0);
+  return match[1] + "-" + String(suffix).padStart(6, "0");
 }
 
 export async function logFiles(ctx) {
@@ -233,13 +296,47 @@ export async function logFiles(ctx) {
   if (!existsSync(logsDir)) return [];
   return (await readdir(logsDir))
     .filter((name) => name.startsWith("install-") && name.endsWith(".log"))
-    .sort();
+    .sort((left, right) => {
+      const a = installLogKey(left);
+      const b = installLogKey(right);
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
 }
 
 export async function installLog(ctx) {
   const files = await logFiles(ctx);
   if (files.length === 0) return "";
-  return readFile(join(ctx.v15, "logs", files[0]), "utf8");
+  return readFile(join(ctx.v15, "logs", files[files.length - 1]), "utf8");
+}
+
+export async function setReadOnly(path) {
+  await chmod(path, 0o444);
+}
+
+export async function clearReadOnly(root) {
+  if (!existsSync(root)) return;
+  async function visit(path) {
+    try {
+      await chmod(path, 0o666);
+    } catch {
+      // 尽力而为：只有测试清理需要。
+    }
+    let info;
+    try {
+      info = await stat(path);
+    } catch {
+      return;
+    }
+    if (!info.isDirectory()) return;
+    let names = [];
+    try {
+      names = await readdir(path);
+    } catch {
+      return;
+    }
+    for (const name of names) await visit(join(path, name));
+  }
+  await visit(root);
 }
 
 export async function failureContext(ctx, result) {
@@ -289,4 +386,4 @@ export async function waitForFile(path, timeoutMs = 5000) {
   return false;
 }
 
-export { OFFICIAL_NAME, TGZ_NAME };
+export { OFFICIAL_NAME, TGZ_NAME, UPGRADE_TGZ_NAME };

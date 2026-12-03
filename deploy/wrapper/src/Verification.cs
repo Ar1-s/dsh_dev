@@ -53,6 +53,17 @@ namespace DshInstaller
             log.Info("官方安装器大小与 SHA-256 校验通过");
             if (testMode)
             {
+#if DSH_WRAPPER_TEST
+                if (string.Equals(
+                    Environment.GetEnvironmentVariable("DSH_TEST_VERIFY_SIGNATURE"),
+                    "1",
+                    StringComparison.Ordinal))
+                {
+                    log.Warn("测试模式：按要求执行 Authenticode 校验");
+                    VerifyAuthenticode(path, manifest, log);
+                    return;
+                }
+#endif
                 log.Warn("测试模式：跳过 Authenticode 数字签名校验");
                 return;
             }
