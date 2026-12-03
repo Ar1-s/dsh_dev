@@ -9,6 +9,7 @@
   },
   "sizeBytes": 98948,
   "license": "UNLICENSED",
+  "internalOnly": true,
   "engines": {
     "dsh": ">=0.2.2-rc.5",
     "node": ">=22"

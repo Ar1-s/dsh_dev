@@ -48,7 +48,12 @@ Outputs in `deploy/pack/vendor/`:
 
 - `local-dsh-laser-report-0.2.0.tgz`
 - `local-dsh-laser-report-0.2.0.manifest.json` (tgz sha256, size, license,
-  engines, pythonDeps, git ref/commit, and per-file size/sha256)
+  internalOnly, engines, pythonDeps, git ref/commit, and per-file size/sha256)
+
+The packer applies the same license and engines checks as `scan`, so a package
+that cannot pass those preflight gates fails before an artifact is written. The
+manifest always records `internalOnly: true`; `UNLICENSED` packages emit the
+same internal-only warning as the lock scan.
 
 The archive is byte-reproducible: entries are sorted, mtime is 0, mode is 0644,
 uid/gid are 0, uname/gname are empty, and the gzip header carries no timestamp.

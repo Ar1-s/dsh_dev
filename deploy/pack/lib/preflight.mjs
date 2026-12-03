@@ -43,7 +43,7 @@ const ALLOWED_LICENSES = new Set([
   "Python-2.0",
 ]);
 
-function analyzeLicense(value, internalOnly) {
+export function analyzeLicense(value, internalOnly) {
   if (typeof value !== "string" || value.trim() === "") {
     return { error: 'missing license (package.json "license")' };
   }
@@ -71,7 +71,7 @@ function analyzeLicense(value, internalOnly) {
   return {};
 }
 
-function analyzeEngines(pkg, baseVersion) {
+export function analyzeEngines(pkg, baseVersion) {
   const errors = [];
   if (!isPlainObject(pkg.engines)) {
     return { errors: ['missing engines (package.json "engines")'] };

@@ -43,6 +43,7 @@ test("vendored tgz matches its manifest byte for byte", () => {
   assert.equal(manifest.name, "@local/dsh-laser-report");
   assert.equal(manifest.version, "0.2.0");
   assert.equal(manifest.license, "UNLICENSED");
+  assert.equal(manifest.internalOnly, true);
   assert.deepEqual(manifest.engines, { dsh: ">=0.2.2-rc.5", node: ">=22" });
   assert.deepEqual(manifest.pythonDeps, ["openpyxl>=3.1.5", "Pillow>=12.3.0"]);
 });
@@ -174,6 +175,48 @@ test("packer refuses green-shield ciphertext in a tagged blob", () => {
   }
 });
 
+test("packer rejects an engines range below the release floor", () => {
+  const fixture = makeFixtureRepo();
+  try {
+    const packagePath = join(fixture.repo, "package.json");
+    const pkg = JSON.parse(readFileSync(packagePath, "utf8"));
+    pkg.engines.node = ">=18";
+    writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + "\n");
+    git(fixture.repo, ["add", "package.json"]);
+    git(fixture.repo, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "lower engines"]);
+    git(fixture.repo, ["tag", "-f", "v0.2.0"]);
+    const result = packFixture(fixture.repo, join(fixture.root, "out"));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /engines\.node/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("packer supports --help and --key=value options", () => {
+  const help = spawnSync(process.execPath, [PACKER, "--help"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /usage:/);
+
+  const fixture = makeFixtureRepo();
+  try {
+    const out = join(fixture.root, "out");
+    const result = spawnSync(
+      process.execPath,
+      [PACKER, "--repo=" + fixture.repo, "--ref=v0.2.0", "--out=" + out],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = readJson(join(out, "local-dsh-laser-report-0.2.0.manifest.json"));
+    assert.equal(manifest.internalOnly, true);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test("official runtime python reads the packaged laser.py and meets the spec floor", (t) => {
   const localAppData = process.env.LOCALAPPDATA || "";
   const python = join(
@@ -197,9 +240,12 @@ test("official runtime python reads the packaged laser.py and meets the spec flo
     const script = join(temp, "laser.py");
     writeFileSync(script, entries.get("python/laser.py"));
     const code = [
-      "import ast, sys",
+      "import importlib.util, sys",
       "import openpyxl, PIL",
-      "ast.parse(open(sys.argv[1], encoding='utf-8').read())",
+      "spec = importlib.util.spec_from_file_location('laser', sys.argv[1])",
+      "module = importlib.util.module_from_spec(spec)",
+      "spec.loader.exec_module(module)",
+      "assert callable(module.main), 'laser.py has no main()'",
       "def tri(s):",
       "    return tuple(int(x) for x in s.split('.')[:3])",
       "assert tri(openpyxl.__version__) >= (3, 1, 5), openpyxl.__version__",
@@ -208,15 +254,16 @@ test("official runtime python reads the packaged laser.py and meets the spec flo
     ].join("\n");
     const result = spawnSync(python, ["-c", code, script], { encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /PY OK 3\.1\.5 12\.3\.0/);
+    assert.match(result.stdout, /PY OK \d+\.\d+\.\d+ \d+\.\d+\.\d+/);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
 });
 
-test("committed vendor artifact is reproducible from the plugin tag when available", () => {
+test("committed vendor artifact is reproducible from the plugin tag when available", (t) => {
   const repo = join(REPO_ROOT, ".cache", "file_analysis");
   if (!existsSync(join(repo, ".git"))) {
+    t.skip("plugin clone .cache/file_analysis is not available");
     return;
   }
   const temp = mkdtempSync(join(tmpdir(), "dsh-laser-repack-"));

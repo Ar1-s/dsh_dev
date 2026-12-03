@@ -58,6 +58,10 @@ test("rejects unsafe and duplicate archive paths", () => {
     /empty path segment/,
   );
   assert.throws(
+    () => createDeterministicTgz([entry("a\\b.txt", "x")]),
+    /path escape/,
+  );
+  assert.throws(
     () => createDeterministicTgz([entry("package/a.txt", "1"), entry("package/a.txt", "2")]),
     /duplicate/,
   );

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { matchPackageFiles } from "./lib/plugin-files.mjs";
+import { analyzeEngines, analyzeLicense, INTERNAL_ONLY } from "./lib/preflight.mjs";
 import { createDeterministicTgz } from "./lib/tgz.mjs";
 
 const PACK_DIR = dirname(fileURLToPath(import.meta.url));
@@ -25,6 +26,7 @@ const USAGE = [
   "  --out <dir>         output directory (default: deploy/pack/vendor)",
   "  --name <name>       expected package name (default: @local/dsh-laser-report)",
   "  --version <version> expected package version (default: 0.2.0)",
+  "  --base-version <v>  dsh base version used for engines checks (default: 0.2.2-rc.5)",
   "  --json              print the manifest instead of a summary",
 ].join("\n");
 
@@ -37,6 +39,7 @@ function parseArgs(args) {
     out: DEFAULT_OUT,
     name: "@local/dsh-laser-report",
     version: "0.2.0",
+    baseVersion: "0.2.2-rc.5",
     json: false,
   };
   for (let index = 0; index < args.length; index += 1) {
@@ -50,20 +53,29 @@ function parseArgs(args) {
       continue;
     }
     if (arg.startsWith("--")) {
-      const key = arg.slice(2);
-      if (!["repo", "ref", "out", "name", "version"].includes(key)) {
+      const equals = arg.indexOf("=");
+      const key = equals === -1 ? arg.slice(2) : arg.slice(2, equals);
+      if (!["repo", "ref", "out", "name", "version", "base-version"].includes(key)) {
         throw new PackError("unknown option: " + arg);
       }
-      const value = args[index + 1];
-      if (value === undefined || value.startsWith("--")) {
-        throw new PackError(arg + " requires a value");
+      let value;
+      if (equals === -1) {
+        value = args[index + 1];
+        if (value === undefined || value.startsWith("--")) {
+          throw new PackError(arg + " requires a value");
+        }
+        index += 1;
+      } else {
+        value = arg.slice(equals + 1);
       }
-      options[key] = value;
-      index += 1;
+      if (value === "") throw new PackError("--" + key + " requires a value");
+      const name = key === "base-version" ? "baseVersion" : key;
+      options[name] = value;
       continue;
     }
     throw new PackError("unexpected argument: " + arg);
   }
+  if (options.help) return options;
   if (!options.repo) throw new PackError("--repo is required");
   return options;
 }
@@ -102,7 +114,7 @@ function tarballBase(name, version) {
   return unscoped + "-" + version;
 }
 
-function requireField(condition, message) {
+function invariant(condition, message) {
   if (!condition) throw new PackError(message);
 }
 
@@ -119,27 +131,29 @@ function build(options) {
   }
 
   const packageEntry = blobsByPath.get("package.json");
-  requireField(packageEntry, "git ref has no package.json");
+  invariant(packageEntry, "git ref has no package.json");
   const pkgBuffer = git(repo, ["cat-file", "blob", packageEntry.sha]);
   const pkg = JSON.parse(pkgBuffer.toString("utf8"));
 
-  requireField(pkg.name === options.name, "package name is " + JSON.stringify(pkg.name) + ", expected " + JSON.stringify(options.name));
-  requireField(pkg.version === options.version, "package version is " + JSON.stringify(pkg.version) + ", expected " + JSON.stringify(options.version));
-  requireField(pkg.private === true, "package must stay private");
-  requireField(pkg.license === "UNLICENSED", "package license must be UNLICENSED for the internal release");
-  requireField(pkg.engines && typeof pkg.engines.dsh === "string" && pkg.engines.dsh !== "", "package engines.dsh is required");
-  requireField(pkg.engines && typeof pkg.engines.node === "string" && pkg.engines.node !== "", "package engines.node is required");
-  requireField(pkg.dsh && pkg.dsh.client && pkg.dsh.client.platform === "web", "package dsh.client.platform must be web");
-  requireField(Array.isArray(pkg.dsh && pkg.dsh.pythonDeps) && pkg.dsh.pythonDeps.length > 0, "package dsh.pythonDeps is required");
-  requireField(!pkg.dependencies || Object.keys(pkg.dependencies).length === 0, "package must not declare npm dependencies");
-  requireField(Array.isArray(pkg.files) && pkg.files.length > 0, "package files list is required");
+  invariant(pkg.name === options.name, "package name is " + JSON.stringify(pkg.name) + ", expected " + JSON.stringify(options.name));
+  invariant(pkg.version === options.version, "package version is " + JSON.stringify(pkg.version) + ", expected " + JSON.stringify(options.version));
+  invariant(pkg.private === true, "package must stay private");
+  const license = analyzeLicense(pkg.license, INTERNAL_ONLY);
+  if (license.error) throw new PackError(license.error);
+  if (license.warning) console.error("pack-laser: warning: " + license.warning);
+  const engines = analyzeEngines(pkg, options.baseVersion);
+  if (engines.errors.length > 0) throw new PackError(engines.errors.join("; "));
+  invariant(pkg.dsh && pkg.dsh.client && pkg.dsh.client.platform === "web", "package dsh.client.platform must be web");
+  invariant(Array.isArray(pkg.dsh && pkg.dsh.pythonDeps) && pkg.dsh.pythonDeps.length > 0, "package dsh.pythonDeps is required");
+  invariant(!pkg.dependencies || Object.keys(pkg.dependencies).length === 0, "package must not declare npm dependencies");
+  invariant(Array.isArray(pkg.files) && pkg.files.length > 0, "package files list is required");
 
   const selected = matchPackageFiles(pkg.files, [...blobsByPath.keys()]);
   const entries = [];
   const fileRecords = [];
   for (const path of selected) {
     const record = blobsByPath.get(path);
-    requireField(record, "selected path is not a blob: " + path);
+    invariant(record, "selected path is not a blob: " + path);
     const data = git(repo, ["cat-file", "blob", record.sha]);
     if (data.includes(TSD_MARKER)) {
       throw new PackError("green-shield ciphertext found in " + path + "; commit the plaintext blob");
@@ -149,9 +163,9 @@ function build(options) {
   }
 
   const pythonEntry = entries.find((entry) => entry.path === "python/laser.py");
-  requireField(pythonEntry, "python/laser.py is missing from the package files");
+  invariant(pythonEntry, "python/laser.py is missing from the package files");
   const pythonFirstLine = pythonEntry.data.toString("utf8").split("\n")[0];
-  requireField(
+  invariant(
     pythonFirstLine.startsWith("# -*- coding: utf-8 -*-"),
     "python/laser.py is not plaintext Python (first line: " + JSON.stringify(pythonFirstLine) + ")",
   );
@@ -170,8 +184,9 @@ function build(options) {
       sha256: sha256(tgz),
     },
     sizeBytes: tgz.length,
-    license: pkg.license,
-    engines: { dsh: pkg.engines.dsh, node: pkg.engines.node },
+    license: pkg.license.trim(),
+    internalOnly: INTERNAL_ONLY,
+    engines: { dsh: engines.engines.dsh, node: engines.engines.node },
     pythonDeps: pkg.dsh.pythonDeps,
     git: {
       ref: options.ref,

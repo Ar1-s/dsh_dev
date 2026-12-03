@@ -57,7 +57,11 @@ function normalizeEntryPath(path, prefix) {
     throw new Error("empty archive path");
   }
   const relative = prefix && path.startsWith(prefix) ? path.slice(prefix.length) : path;
-  if (relative.startsWith("/") || /^[A-Za-z]:[\\/]/.test(relative)) {
+  if (
+    relative.startsWith("/") ||
+    relative.includes("\\") ||
+    /^[A-Za-z]:[\\/]/.test(relative)
+  ) {
     throw new Error(`path escape: ${path}`);
   }
   const segments = relative.split("/");
