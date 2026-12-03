@@ -243,9 +243,9 @@ dsh --profile test --dump-config
 
 ### 3.5 边界与最小改动
 
-- 严格说，本次没有拿到 DOM 截图；证据是“boot graph 少两条 + 两个包的注册代码不执行”。这两条合起来足以解释入口消失，但不是像素级验证。
+- 严格说，本次没有拿到 DOM 截图；证据是“boot graph 少两条 + 两个包的注册代码不执行”。这两条合起来足以解释入口消失，但不是像素级验证。**2026-12-03 补测**：已拿到 DOM/截图与 5-id boot（`sidebar-min5-settings.png`、`dom-min5-settings.html`、`boot-min5.json`），见 `docs/specs/v1.5-desktop-distribution.md` §6.3。
 - `ui-sidebar` 本身未禁用，所以侧栏容器仍在；去掉的是侧栏里的 Plugins 入口，以及 schedule 的右侧 tab / 会话行入口。
-- 如果还要隐藏设置里的插件清单页，需要再禁用 `ui-settings-plugin-inventory` 对应 entry；它不依赖 plugin-manager 服务（`ui-settings-plugin-inventory/src/client/index.ts:30` 的 inject 里没有 plugin-manager），不会因为禁用 plugin-manager 而自动消失。
+- ~~如果还要隐藏设置里的插件清单页，需要再禁用 `ui-settings-plugin-inventory` 对应 entry~~ **后续补测更正（2026-12-03）**：真正提供设置“内置插件”tab 的是 `ui-settings-plugins`（`@deepseek-ai/dsh-client-ui-settings-plugins`），不是 `ui-settings-plugin-inventory`；后者只是隐藏的库存页。禁 `ui-settings-plugin-inventory` 后 tab 仍在，禁 `ui-settings-plugins` 后 tab 才消失。以 `docs/specs/v1.5-desktop-distribution.md` §6 为准。
 - 如果未来某个 DSH 版本把这两个包合并进别的 bundle，或改了 entry id，需要按 `--dump-config` 的实际 id 重新确认；当前 0.2.2-rc.5 下 id 就是 `ui-plugin-manager` / `ui-schedule`。
 - 不需要自定义 web-app bundle 替换 `dsh-web-app`；这是“patch 可行”时的最小改动。只有 patch 机制被移除或 entry 不可 patch 时，才需要自定义 bundle。
 
