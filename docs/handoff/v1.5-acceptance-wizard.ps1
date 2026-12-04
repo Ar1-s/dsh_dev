@@ -10,7 +10,7 @@ DSH v1.5 干净机验收向导（Windows PowerShell 5.1）
 param(
     [string]$PackageRoot = '',
     [string]$EvidenceRoot = '',
-    [string]$ExpectedSumsHash = '38CB40B9CF0DE309E6127AE2EC7B390284DC97FE7EEB61A334F267339F788B63'
+    [string]$ExpectedSumsHash = 'D10FD942012369D3DA4FDEDF5FFD8F77E8B7DD8BD8CFAB49BDFC03174E7D72E8'
 )
 
 $ErrorActionPreference = 'Stop'
