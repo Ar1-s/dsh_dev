@@ -118,6 +118,7 @@ async function createFixture() {
     wrapperExe,
     "--company",
     "测试公司",
+    "--test-mode",
     "--offline",
   ];
   const first = join(project.root, "release", "DSH-v1.5");
@@ -370,7 +371,14 @@ releaseTest("release leak scan rejects secrets, machine paths and user data", as
 
 releaseTest("verify command accepts a complete bundle and rejects tampering", async () => {
   const metadata = join(fixture.project.root, "installer-metadata.json");
-  const args = ["verify", "--dir", fixture.first, "--installer-metadata", metadata];
+  const args = [
+    "verify",
+    "--dir",
+    fixture.first,
+    "--installer-metadata",
+    metadata,
+    "--test-mode",
+  ];
   const ok = runReleaseCli(fixture.project, args);
   assert.equal(ok.status, 0, outputOf(ok));
   assert.match(ok.stdout, /verify: OK/);
@@ -381,13 +389,27 @@ releaseTest("verify command accepts a complete bundle and rejects tampering", as
   await cp(fixture.first, copy, { recursive: true });
 
   await writeFile(join(copy, NOTICE_FILE), "tampered\n");
-  const tampered = runReleaseCli(fixture.project, ["verify", "--dir", copy, "--installer-metadata", metadata]);
+  const tampered = runReleaseCli(fixture.project, [
+    "verify",
+    "--dir",
+    copy,
+    "--installer-metadata",
+    metadata,
+    "--test-mode",
+  ]);
   assert.equal(tampered.status, 1);
   assert.match(outputOf(tampered), /hash mismatch/);
 
   await cp(join(fixture.first, NOTICE_FILE), join(copy, NOTICE_FILE));
   await writeFile(join(copy, "payload", "profile", "cordis.patch.yml"), "%TSD-Header-###%\n");
-  const encrypted = runReleaseCli(fixture.project, ["verify", "--dir", copy, "--installer-metadata", metadata]);
+  const encrypted = runReleaseCli(fixture.project, [
+    "verify",
+    "--dir",
+    copy,
+    "--installer-metadata",
+    metadata,
+    "--test-mode",
+  ]);
   assert.equal(encrypted.status, 1);
   assert.match(outputOf(encrypted), /transparently encrypted/);
 });
@@ -404,9 +426,48 @@ releaseTest("buildRelease refuses installer metadata that does not match the fil
         installer: { ...fixture.installer, sha256: "0".repeat(64) },
         wrapperExe: fixture.wrapperExe,
         cwd: fixture.project.root,
+        testMode: true,
       }),
     /SHA-256 mismatch/,
   );
+  assert.equal(existsSync(out), false);
+});
+
+releaseTest("installer metadata overrides require test mode", async () => {
+  const out = join(fixture.project.root, "no-test-mode", "DSH-v1.5");
+  await assert.rejects(
+    () =>
+      buildRelease({
+        lock: fixture.lock,
+        vendorDir: fixture.project.vendor,
+        outDir: out,
+        officialInstaller: fixture.officialInstaller,
+        installer: fixture.installer,
+        wrapperExe: fixture.wrapperExe,
+        cwd: fixture.project.root,
+      }),
+    /testMode=true/,
+  );
+  assert.equal(existsSync(out), false);
+
+  const metadata = join(fixture.project.root, "installer-metadata.json");
+  for (const args of [
+    [
+      "build",
+      "--out",
+      out,
+      "--official",
+      fixture.officialInstaller,
+      "--installer-metadata",
+      metadata,
+      "--offline",
+    ],
+    ["verify", "--dir", fixture.first, "--installer-metadata", metadata],
+  ]) {
+    const result = runReleaseCli(fixture.project, args);
+    assert.equal(result.status, 2, outputOf(result));
+    assert.match(outputOf(result), /requires --test-mode/);
+  }
   assert.equal(existsSync(out), false);
 });
 

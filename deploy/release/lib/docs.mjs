@@ -135,7 +135,7 @@ export function renderReadme({ release, baseVersion, installer, company }) {
     "",
     "二、系统要求",
     "------------",
-    "  - Windows 10 22H2 或 Windows 11，x64",
+    "  - Windows 10 1809 或更新版本、Windows 11，x64",
     "  - 普通用户即可安装，不需要管理员权限",
     "  - 安装前请确认磁盘空间充足（官方应用与运行时体积较大）",
     "  - 不需要预装 Node.js、Python 或 pnpm，官方运行时自带",

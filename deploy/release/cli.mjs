@@ -28,6 +28,7 @@ const USAGE = [
   "  --company <name>   company name in the unofficial statement",
   "  --wrapper <path>   prebuilt wrapper (testing only)",
   "  --installer-metadata <json>  override the pinned installer metadata (testing)",
+  "  --test-mode        required with --installer-metadata (testing)",
   "  --offline          required; the builder never uses the network",
   "  --help, -h         show this help",
   "",
@@ -38,6 +39,7 @@ const USAGE = [
   "",
   "  --dir <dir>        release directory to verify (required)",
   "  --installer-metadata <json>  override the pinned installer metadata (testing)",
+  "  --test-mode        required with --installer-metadata (testing)",
 ].join("\n");
 
 class UsageError extends Error {}
@@ -52,8 +54,9 @@ const BUILD_OPTIONS = new Set([
   "company",
   "wrapper",
   "installer-metadata",
+  "test-mode",
 ]);
-const VERIFY_OPTIONS = new Set(["help", "dir", "installer-metadata"]);
+const VERIFY_OPTIONS = new Set(["help", "dir", "installer-metadata", "test-mode"]);
 
 function usageError(command, message) {
   if (message) console.error(command + ": " + message);
@@ -72,6 +75,7 @@ function parseArgs(args, command) {
     wrapper: null,
     installerMetadata: null,
     offline: false,
+    testMode: false,
     help: false,
     provided: new Set(),
   };
@@ -86,6 +90,11 @@ function parseArgs(args, command) {
     if (arg === "--offline") {
       options.offline = true;
       options.provided.add("offline");
+      continue;
+    }
+    if (arg === "--test-mode") {
+      options.testMode = true;
+      options.provided.add("test-mode");
       continue;
     }
     if (
@@ -148,6 +157,9 @@ async function main(argv) {
     console.log(USAGE);
     return 0;
   }
+  if (options.installerMetadata && !options.testMode) {
+    return usageError(command, "--installer-metadata requires --test-mode");
+  }
 
   const cwd = process.cwd();
   let installer;
@@ -172,6 +184,7 @@ async function main(argv) {
       const result = await verifyRelease({
         dir: resolve(cwd, options.dir),
         ...(installer ? { installer } : {}),
+        testMode: options.testMode,
       });
       console.log("verify: OK " + result.outDir);
       console.log(
@@ -211,6 +224,7 @@ async function main(argv) {
       wrapperExe: options.wrapper ? resolve(cwd, options.wrapper) : null,
       company: options.company,
       ...(installer ? { installer } : {}),
+      testMode: options.testMode,
       cwd,
     });
     for (const warning of result.warnings) {

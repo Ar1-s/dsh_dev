@@ -92,6 +92,7 @@ if (-not (Test-Path -LiteralPath $patchPath -PathType Leaf)) {
     # 绿盾（TSD）等透明加密软件会把非白名单进程写入的 .yml 存成密文。
     # 应用自带 Node 在白名单内，可读到明文；这里只读一次，不修改文件。
     $needsNode = $patchText.StartsWith('%TSD-Header-') -and $patchText.IndexOf($startMarker, [System.StringComparison]::Ordinal) -lt 0
+    $patchReadError = $false
     if ($needsNode) {
         if ($NodeExe -eq '') {
             $NodeExe = Join-Path $InstallRoot 'resources/runtime/primary-runtime/dependencies/node/bin/node.exe'
@@ -100,8 +101,17 @@ if (-not (Test-Path -LiteralPath $patchPath -PathType Leaf)) {
             try {
                 $env:DSH_CHECK_PATCH = $patchPath
                 $reader = 'process.stdout.write(require(''fs'').readFileSync(process.env.DSH_CHECK_PATCH).toString())'
-                $patchText = (& $NodeExe -e $reader 2>&1 | Out-String)
+                $nodeOutput = & $NodeExe -e $reader 2>$null
+                if ($LASTEXITCODE -ne 0) {
+                    $patchReadError = $true
+                    Add-Check '配置覆盖层' $false ('应用自带 Node 读取受管配置失败（退出码 ' + $LASTEXITCODE + '）')
+                    $patchText = ''
+                } else {
+                    $patchText = ($nodeOutput | Out-String)
+                }
             } catch {
+                $patchReadError = $true
+                Add-Check '配置覆盖层' $false ('应用自带 Node 读取受管配置失败: ' + $_.Exception.Message)
                 $patchText = ''
             } finally {
                 Remove-Item Env:DSH_CHECK_PATCH -ErrorAction SilentlyContinue
@@ -111,7 +121,9 @@ if (-not (Test-Path -LiteralPath $patchPath -PathType Leaf)) {
 
     $start = $patchText.IndexOf($startMarker, [System.StringComparison]::Ordinal)
     $end = $patchText.IndexOf($endMarker, [System.StringComparison]::Ordinal)
-    if ($start -lt 0 -or $end -lt 0 -or $end -le $start) {
+    if ($patchReadError) {
+        # 读取失败已经记录，不再把错误输出误报为“找不到受管配置块”。
+    } elseif ($start -lt 0 -or $end -lt 0 -or $end -le $start) {
         Add-Check '配置覆盖层' $false '找不到 dsh-v1.5 受管配置块标记（配置文件可能缺失、损坏或被透明加密软件加密）'
     } else {
         $block = $patchText.Substring($start, $end - $start)

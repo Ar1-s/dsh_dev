@@ -55,6 +55,24 @@ async function exists(path) {
   }
 }
 
+function sameInstallerMetadata(left, right) {
+  return (
+    String(left.file) === String(right.file) &&
+    Number(left.size) === Number(right.size) &&
+    String(left.sha256).toLowerCase() === String(right.sha256).toLowerCase() &&
+    String(left.signer) === String(right.signer) &&
+    String(left.notAfter) === String(right.notAfter)
+  );
+}
+
+function assertInstallerAllowed(installer, testMode) {
+  if (testMode || sameInstallerMetadata(installer, INSTALLER)) return;
+  throw new PackError(
+    "installer metadata differs from the pinned official installer; " +
+      "custom metadata is only allowed with testMode=true",
+  );
+}
+
 function assertInstallerMetadata(installer) {
   if (!installer || typeof installer !== "object") {
     throw new PackError("installer metadata is required");
@@ -205,8 +223,13 @@ export async function verifySha256Sums(root) {
   return { count: actual.size };
 }
 
-export async function verifyRelease({ dir, installer = { ...INSTALLER } }) {
+export async function verifyRelease({
+  dir,
+  installer = { ...INSTALLER },
+  testMode = false,
+}) {
   assertInstallerMetadata(installer);
+  assertInstallerAllowed(installer, testMode);
   const root = resolve(dir);
   const info = await stat(root).catch((error) => {
     if (error.code === "ENOENT") {
@@ -344,8 +367,10 @@ export async function buildRelease({
   company = DEFAULT_COMPANY,
   cwd = process.cwd(),
   csc,
+  testMode = false,
 }) {
   assertInstallerMetadata(installer);
+  assertInstallerAllowed(installer, testMode);
   const resolvedOut = resolve(outDir);
   if (isSameOrInside(resolvedOut, resolve(cwd))) {
     throw new PackError(

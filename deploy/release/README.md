@@ -86,7 +86,39 @@ tests can substitute a test-mode launcher.
 
 The pinned installer metadata is intentionally verified rather than accepted
 from an arbitrary JSON file. `--installer-metadata` exists only for tests that
-use a compiled stand-in installer.
+use a compiled stand-in installer, and the CLI rejects it unless `--test-mode`
+is passed as well; the library enforces the same rule and only accepts an
+override when `testMode: true` is set.
+
+## Exit codes
+
+Release builder CLI:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | success (or `--help`) |
+| 1 | build/verify rejected the bundle, or an internal error |
+| 2 | usage error (unknown option, missing required option, metadata without `--test-mode`) |
+
+Wrapper (`安装 DSH v1.5.exe`):
+
+| Code | Meaning |
+| --- | --- |
+| 0 | installed and launched |
+| 1 | unexpected error during installation (see the log) |
+| 2 | package/manifest/official-installer verification failed |
+| 3 | official installer did not complete successfully (silent and GUI attempts failed, or it timed out) |
+| 4 | official installer finished without a usable app |
+| 5 | profile installation or digest verification failed |
+| 6 | in-app updater could not be disabled |
+| 7 | DeepSeek Harness is running |
+| 8 | unsupported environment, disk space or target not writable |
+| 9 | installed, but the app could not be launched |
+
+Support scripts: `check-install.ps1` returns 0 when all checks pass and 1 when
+any check fails. `restore-profile.ps1` returns 0 on success/`-List`, 2 for a
+usage or precondition error, and 3 when the selected backup has nothing to
+restore.
 
 ## Tests
 
