@@ -3,10 +3,12 @@ import {
   copyFile,
   mkdir,
   readFile,
+  readdir,
   rename,
   rm,
   stat,
   utimes,
+  writeFile,
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +38,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SCRIPTS = join(HERE, "..", "scripts");
 const DEFAULT_COMPANY = "<公司>";
+const CHECKSUM_FILE_COUNT = 1;
 
 function isSameOrInside(parent, child) {
   const rel = relative(resolve(parent), resolve(child));
@@ -162,12 +165,12 @@ async function writeFullSha256Sums(staging) {
     entries.push({ path: rel, sha256: await sha256File(path) });
   }
   const text = renderFullSha256Sums(entries);
-  await (await import("node:fs/promises")).writeFile(
-    join(staging, SUMS_FILE),
+  await writeFile(join(staging, SUMS_FILE), text, "utf8");
+  return {
     text,
-    "utf8",
-  );
-  return { text, count: entries.length };
+    count: entries.length,
+    fileCount: entries.length + CHECKSUM_FILE_COUNT,
+  };
 }
 
 export async function verifySha256Sums(root) {
@@ -281,14 +284,17 @@ export async function verifyRelease({ dir, installer = { ...INSTALLER } }) {
   }
   if (problems.length > 0) throw new PackError(problems);
 
-  return { outDir: root, fileCount: sums.count + 1, wrapperSha256 };
+  return {
+    outDir: root,
+    fileCount: sums.count + CHECKSUM_FILE_COUNT,
+    wrapperSha256,
+  };
 }
 
 async function fixDeterministicTimes(root) {
   const files = [];
   const dirs = [];
   async function walk(dir) {
-    const { readdir } = await import("node:fs/promises");
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
@@ -296,6 +302,8 @@ async function fixDeterministicTimes(root) {
         await walk(path);
       } else if (entry.isFile()) {
         files.push(path);
+      } else {
+        throw new PackError("release bundle contains a non-regular entry: " + path);
       }
     }
   }
@@ -396,7 +404,6 @@ export async function buildRelease({
       installer,
       wrapperSha256,
     });
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(join(staging, NOTICE_FILE), notice, "utf8");
     await writeFile(join(staging, README_FILE), readme, "utf8");
     await writeFile(join(staging, VERSION_FILE), versionJson, "utf8");
@@ -413,7 +420,7 @@ export async function buildRelease({
     return {
       outDir: resolvedOut,
       profileDigest: payload.profileDigest,
-      fileCount: sums.count + 1,
+      fileCount: sums.fileCount,
       wrapperSha256,
       warnings: payload.warnings,
     };

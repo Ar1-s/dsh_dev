@@ -42,13 +42,26 @@ const USAGE = [
 
 class UsageError extends Error {}
 
-function usageError(message) {
-  if (message) console.error("build: " + message);
+const BUILD_OPTIONS = new Set([
+  "help",
+  "offline",
+  "lock",
+  "vendor",
+  "out",
+  "official",
+  "company",
+  "wrapper",
+  "installer-metadata",
+]);
+const VERIFY_OPTIONS = new Set(["help", "dir", "installer-metadata"]);
+
+function usageError(command, message) {
+  if (message) console.error(command + ": " + message);
   console.error(USAGE);
   return 2;
 }
 
-function parseArgs(args) {
+function parseArgs(args, command) {
   const options = {
     dir: null,
     lock: DEFAULT_LOCK,
@@ -60,16 +73,19 @@ function parseArgs(args) {
     installerMetadata: null,
     offline: false,
     help: false,
+    provided: new Set(),
   };
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--help" || arg === "-h") {
       options.help = true;
+      options.provided.add("help");
       continue;
     }
     if (arg === "--offline") {
       options.offline = true;
+      options.provided.add("offline");
       continue;
     }
     if (
@@ -86,8 +102,9 @@ function parseArgs(args) {
       if (value === undefined || value.startsWith("--")) {
         throw new UsageError(arg + " requires a value");
       }
-      options[arg === "--installer-metadata" ? "installerMetadata" : arg.slice(2)] =
-        value;
+      const name = arg.slice(2);
+      options[name === "installer-metadata" ? "installerMetadata" : name] = value;
+      options.provided.add(name);
       index += 1;
       continue;
     }
@@ -95,29 +112,36 @@ function parseArgs(args) {
     if (match) {
       options[match[1] === "installer-metadata" ? "installerMetadata" : match[1]] =
         match[2];
+      options.provided.add(match[1]);
       continue;
     }
     throw new UsageError("unknown option: " + arg);
+  }
+  const allowed = command === "build" ? BUILD_OPTIONS : VERIFY_OPTIONS;
+  for (const name of options.provided) {
+    if (!allowed.has(name)) {
+      throw new UsageError("--" + name + " is not valid for " + command);
+    }
   }
   return options;
 }
 
 async function main(argv) {
-  if (argv.length === 0) return usageError("missing command");
+  if (argv.length === 0) return usageError("release", "missing command");
   if (argv[0] === "--help" || argv[0] === "-h") {
     console.log(USAGE);
     return 0;
   }
   if (argv[0] !== "build" && argv[0] !== "verify") {
-    return usageError("unknown command: " + argv[0]);
+    return usageError("release", "unknown command: " + argv[0]);
   }
   const command = argv[0];
 
   let options;
   try {
-    options = parseArgs(argv.slice(1));
+    options = parseArgs(argv.slice(1), command);
   } catch (error) {
-    if (error instanceof UsageError) return usageError(error.message);
+    if (error instanceof UsageError) return usageError(command, error.message);
     throw error;
   }
   if (options.help) {
@@ -143,7 +167,7 @@ async function main(argv) {
     }
   }
   if (command === "verify") {
-    if (!options.dir) return usageError("--dir is required");
+    if (!options.dir) return usageError(command, "--dir is required");
     try {
       const result = await verifyRelease({
         dir: resolve(cwd, options.dir),
@@ -170,12 +194,12 @@ async function main(argv) {
     }
   }
 
-  if (!options.official) return usageError("--official is required");
-  if (!options.out) return usageError("--out is required");
-  if (!options.offline) return usageError("--offline is required");
-  if (!options.lock) return usageError("--lock must not be empty");
-  if (!options.vendor) return usageError("--vendor must not be empty");
-  if (options.company === "") return usageError("--company must not be empty");
+  if (!options.official) return usageError(command, "--official is required");
+  if (!options.out) return usageError(command, "--out is required");
+  if (!options.offline) return usageError(command, "--offline is required");
+  if (!options.lock) return usageError(command, "--lock must not be empty");
+  if (!options.vendor) return usageError(command, "--vendor must not be empty");
+  if (options.company === "") return usageError(command, "--company must not be empty");
 
   try {
     const lock = await loadLock(resolve(cwd, options.lock));

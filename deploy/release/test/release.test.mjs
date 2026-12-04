@@ -161,11 +161,11 @@ async function snapshot(root) {
   return map;
 }
 
-function runPowerShell(script, args = []) {
+function runPowerShell(script, args = [], env = {}) {
   return spawnSync(
     POWERSHELL,
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...args],
-    { encoding: "utf8", timeout: 120000, env: { ...process.env } },
+    { encoding: "utf8", timeout: 120000, env: { ...process.env, ...env } },
   );
 }
 
@@ -290,6 +290,24 @@ releaseTest("release directory has the complete layout, metadata and documents",
   const incomplete = runReleaseCli(fixture.project, ["build"]);
   assert.equal(incomplete.status, 2);
   assert.match(outputOf(incomplete), /--official is required/);
+
+  const buildOnlyInVerify = runReleaseCli(fixture.project, [
+    "verify",
+    "--dir",
+    fixture.first,
+    "--official",
+    "x",
+  ]);
+  assert.equal(buildOnlyInVerify.status, 2);
+  assert.match(outputOf(buildOnlyInVerify), /verify: --official is not valid for verify/);
+
+  const verifyOnlyInBuild = runReleaseCli(fixture.project, [
+    "build",
+    "--dir",
+    fixture.first,
+  ]);
+  assert.equal(verifyOnlyInBuild.status, 2);
+  assert.match(outputOf(verifyOnlyInBuild), /build: --dir is not valid for build/);
 });
 
 releaseTest("two builds of the same inputs are byte-identical", async () => {
@@ -303,6 +321,16 @@ releaseTest("two builds of the same inputs are byte-identical", async () => {
       assert.equal((await stat(file)).mtimeMs, 0, "deterministic mtime: " + file);
     }
   }
+});
+
+releaseTest("wrapper build is deterministic for the same output name", async () => {
+  // csc derives the assembly name from the output file name, so repeat builds
+  // must use the same basename; the release always builds WRAPPER_FILE.
+  const first = join(fixture.project.root, "wrapper-deterministic-a", WRAPPER_FILE);
+  const second = join(fixture.project.root, "wrapper-deterministic-b", WRAPPER_FILE);
+  await buildWrapper({ out: first, testBuild: true, csc: fixture.csc });
+  await buildWrapper({ out: second, testBuild: true, csc: fixture.csc });
+  assert.equal(await sha256File(first), await sha256File(second));
 });
 
 releaseTest("release leak scan rejects secrets, machine paths and user data", async () => {
@@ -414,11 +442,10 @@ releaseTest("copying the release to a temporary root installs and passes check-i
   assert.equal(state.baseVersion, manifest.baseVersion);
   assert.equal(state.profileDigest, manifest.profileDigest);
 
+  const env = { DSH_HOME: join(root, "home", ".dsh") };
   const args = [
     "-InstallRoot",
     join(root, "app"),
-    "-DshHome",
-    join(root, "home", ".dsh"),
     "-V15Root",
     join(root, "localappdata", "DSH-v1.5"),
     "-PythonExe",
@@ -429,7 +456,7 @@ releaseTest("copying the release to a temporary root installs and passes check-i
     "0.2.2-rc.5",
   ];
   const before = await snapshot(root);
-  const check = runPowerShell(join(pkg, "check-install.ps1"), args);
+  const check = runPowerShell(join(pkg, "check-install.ps1"), args, env);
   assert.equal(check.status, 0, outputOf(check));
   assert.equal((outputOf(check).match(/\[FAIL\]/g) || []).length, 0);
   assert.deepEqual(await snapshot(root), before, "check-install.ps1 must be read-only");
@@ -437,7 +464,7 @@ releaseTest("copying the release to a temporary root installs and passes check-i
   const enabled = join(root, "app", "resources", "app-update.yml");
   const disabled = enabled + ".disabled";
   await rename(disabled, enabled);
-  const broken = runPowerShell(join(pkg, "check-install.ps1"), args);
+  const broken = runPowerShell(join(pkg, "check-install.ps1"), args, env);
   assert.equal(broken.status, 1);
   assert.match(outputOf(broken), /\[FAIL\]/);
   await rename(enabled, disabled);
@@ -469,8 +496,9 @@ releaseTest("restore-profile.ps1 restores configuration without touching user da
   await writeFile(join(dshHome, "workspaces", "ws-1", "notes.txt"), "user data\n");
 
   const script = join(fixture.first, "restore-profile.ps1");
-  const base = ["-BackupRoot", backupRoot, "-ProfileDirectory", profileDir];
-  const listed = runPowerShell(script, [...base, "-List"]);
+  const env = { DSH_HOME: dshHome };
+  const base = ["-BackupRoot", backupRoot];
+  const listed = runPowerShell(script, [...base, "-List"], env);
   assert.equal(listed.status, 0, outputOf(listed));
   assert.match(outputOf(listed), /profile-20260101-000000/);
 
@@ -480,7 +508,7 @@ releaseTest("restore-profile.ps1 restores configuration without touching user da
     "DSH-Release-Test-NotRunning",
     "-Backup",
     "profile-20260101-000000",
-  ]);
+  ], env);
   assert.equal(restored.status, 0, outputOf(restored));
   assert.equal((await readJson(join(profileDir, "package.json"))).version, "1.4.0");
   assert.equal(
@@ -494,7 +522,7 @@ releaseTest("restore-profile.ps1 restores configuration without touching user da
   );
   assert.equal(await readFile(join(dshHome, "workspaces", "ws-1", "notes.txt"), "utf8"), "user data\n");
 
-  const invalid = runPowerShell(script, [...base, "-Backup", "..\\evil"]);
+  const invalid = runPowerShell(script, [...base, "-Backup", "..\\evil"], env);
   assert.equal(invalid.status, 2);
   const empty = runPowerShell(script, [
     ...base,
@@ -502,7 +530,7 @@ releaseTest("restore-profile.ps1 restores configuration without touching user da
     "DSH-Release-Test-NotRunning",
     "-Backup",
     "profile-20260102-000000",
-  ]);
+  ], env);
   assert.equal(empty.status, 3);
 
   await writeFile(join(profileDir, "package.json"), "UNCHANGED\n");
@@ -512,7 +540,7 @@ releaseTest("restore-profile.ps1 restores configuration without touching user da
     "powershell",
     "-Backup",
     "profile-20260101-000000",
-  ]);
+  ], env);
   assert.equal(running.status, 2);
   assert.equal(await readFile(join(profileDir, "package.json"), "utf8"), "UNCHANGED\n");
 });

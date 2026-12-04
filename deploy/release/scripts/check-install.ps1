@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness'),
-    [string]$DshHome = (Join-Path $env:USERPROFILE '.dsh'),
+    [string]$DshHome = $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }),
     [string]$V15Root = (Join-Path $env:LOCALAPPDATA 'DSH-v1.5'),
     [string]$PythonExe = '',
     [string]$NodeExe = '',
@@ -37,6 +37,7 @@ $appOk = Test-Path -LiteralPath $appExe -PathType Leaf
 Add-Check '应用主程序' $appOk $appExe
 
 $appVersion = ''
+$runtimeParsed = $false
 $runtimePath = Join-Path $InstallRoot 'resources\runtime\primary-runtime\runtime.json'
 if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
     Add-Check '应用版本' $false ('缺少 ' + $runtimePath)
@@ -44,14 +45,15 @@ if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
     try {
         $runtime = Get-Content -LiteralPath $runtimePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $appVersion = [string]$runtime.desktopVersion
+        $runtimeParsed = $true
     } catch {
         Add-Check '应用版本' $false ('无法解析 runtime.json: ' + $_.Exception.Message)
     }
-    if ($appVersion -eq '') {
+    if ($runtimeParsed -and $appVersion -eq '') {
         Add-Check '应用版本' $false 'runtime.json 中没有 desktopVersion'
-    } elseif ($ExpectedVersion -ne '' -and $appVersion -ne $ExpectedVersion) {
+    } elseif ($runtimeParsed -and $ExpectedVersion -ne '' -and $appVersion -ne $ExpectedVersion) {
         Add-Check '应用版本' $false ('期望 ' + $ExpectedVersion + '，实际 ' + $appVersion)
-    } else {
+    } elseif ($runtimeParsed) {
         Add-Check '应用版本' $true $appVersion
     }
 }

@@ -4,7 +4,17 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { PackError } from "../pack/lib/errors.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+const MZ_HEADER = 0x5a4d;
+const PE_SIGNATURE = 0x00004550;
+const PE32_MAGIC = 0x10b;
+const PE32_PLUS_MAGIC = 0x20b;
+const CLI_DATA_DIRECTORY_INDEX = 14;
+const BSJB_SIGNATURE = 0x424a5342;
+const GUID_STREAM_SIZE = 16;
 const SOURCES = [
   "Program.cs",
   "Installer.cs",
@@ -37,7 +47,7 @@ export function findCsc() {
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
-  throw new Error(
+  throw new PackError(
     "找不到 .NET Framework 4.8 的 csc.exe；设置 CSC 环境变量后重试",
   );
 }
@@ -59,33 +69,35 @@ function rvaToOffset(buffer, peOffset, sectionCount, optionalSize, rva) {
       return rawPointer + (rva - virtualAddress);
     }
   }
-  throw new Error("RVA 不在任何节内：" + rva);
+  throw new PackError("RVA 不在任何节内：" + rva);
 }
 
 function guidOffset(buffer) {
-  if (buffer.length < 0x40 || buffer.readUInt16LE(0) !== 0x5a4d) {
-    throw new Error("不是 PE 文件：缺少 MZ 头");
+  if (buffer.length < 0x40 || buffer.readUInt16LE(0) !== MZ_HEADER) {
+    throw new PackError("不是 PE 文件：缺少 MZ 头");
   }
   const peOffset = buffer.readUInt32LE(0x3c);
-  if (buffer.readUInt32LE(peOffset) !== 0x00004550) {
-    throw new Error("不是 PE 文件：缺少 PE 签名");
+  if (buffer.readUInt32LE(peOffset) !== PE_SIGNATURE) {
+    throw new PackError("不是 PE 文件：缺少 PE 签名");
   }
   const sectionCount = buffer.readUInt16LE(peOffset + 6);
   const optionalSize = buffer.readUInt16LE(peOffset + 20);
   const optional = peOffset + 24;
   const magic = buffer.readUInt16LE(optional);
-  const isPlus = magic === 0x20b;
-  if (magic !== 0x10b && !isPlus) {
-    throw new Error("不支持的 PE 可选头 magic：" + magic.toString(16));
+  const isPlus = magic === PE32_PLUS_MAGIC;
+  if (magic !== PE32_MAGIC && !isPlus) {
+    throw new PackError("不支持的 PE 可选头 magic：" + magic.toString(16));
   }
   const directoryOffset = optional + (isPlus ? 112 : 96);
   const directoryCount = buffer.readUInt32LE(optional + (isPlus ? 108 : 92));
-  if (directoryCount <= 14) {
-    throw new Error("PE 文件没有 CLI 数据目录");
+  if (directoryCount <= CLI_DATA_DIRECTORY_INDEX) {
+    throw new PackError("PE 文件没有 CLI 数据目录");
   }
-  const cliRva = buffer.readUInt32LE(directoryOffset + 14 * 8);
+  const cliRva = buffer.readUInt32LE(
+    directoryOffset + CLI_DATA_DIRECTORY_INDEX * 8,
+  );
   if (!cliRva) {
-    throw new Error("PE 文件没有 CLI 头");
+    throw new PackError("PE 文件没有 CLI 头");
   }
   const cliOffset = rvaToOffset(
     buffer,
@@ -102,8 +114,8 @@ function guidOffset(buffer) {
     optionalSize,
     metadataRva,
   );
-  if (buffer.readUInt32LE(metadataOffset) !== 0x424a5342) {
-    throw new Error("元数据签名不是 BSJB");
+  if (buffer.readUInt32LE(metadataOffset) !== BSJB_SIGNATURE) {
+    throw new PackError("元数据签名不是 BSJB");
   }
   const versionLength = buffer.readUInt32LE(metadataOffset + 12);
   let cursor = metadataOffset + 16 + align4(versionLength);
@@ -116,14 +128,14 @@ function guidOffset(buffer) {
     const name = buffer.toString("utf8", cursor + 8, nameEnd);
     const headerLength = 8 + align4(nameEnd - (cursor + 8) + 1);
     if (name === "#GUID") {
-      if (buffer.readUInt32LE(cursor + 4) < 16) {
-        throw new Error("#GUID 流不足 16 字节");
+      if (buffer.readUInt32LE(cursor + 4) < GUID_STREAM_SIZE) {
+        throw new PackError("#GUID 流不足 16 字节");
       }
       return metadataOffset + streamOffset;
     }
     cursor += headerLength;
   }
-  throw new Error("元数据里找不到 #GUID 流");
+  throw new PackError("元数据里找不到 #GUID 流");
 }
 
 /**
@@ -143,7 +155,7 @@ export function normalizeWrapperBinary(input) {
 }
 
 export function buildWrapper({ out, testBuild = false, csc = findCsc() } = {}) {
-  if (!out) throw new Error("buildWrapper 需要 out");
+  if (!out) throw new PackError("buildWrapper 需要 out");
   mkdirSync(dirname(out), { recursive: true });
   const args = [
     "/nologo",
@@ -163,7 +175,7 @@ export function buildWrapper({ out, testBuild = false, csc = findCsc() } = {}) {
   ];
   const result = spawnSync(csc, args, { encoding: "utf8" });
   if (result.status !== 0) {
-    throw new Error(
+    throw new PackError(
       "csc 编译失败（" +
         csc +
         "）：\n" +

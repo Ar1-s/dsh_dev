@@ -64,20 +64,25 @@ const TEXT_RULES = [
     name: "absolute POSIX user path",
     pattern: /\/(?:Users|home)\/[A-Za-z0-9._-]+\//,
   },
-  {
-    name: "build machine user name",
-    pattern: /\bs0364\b/,
-  },
 ];
 
 const CIPHERTEXT_HEADER = Buffer.from("%TSD-Header-", "latin1");
 
-const BINARY_NEEDLES = [
-  "D:\\dsh_dev",
-  "C:\\Users\\s0364",
-  "s0364",
-  "SECRET-KEY-MUST-NOT-BE-LOGGED",
-];
+// Derived from the build process rather than a single developer machine, so
+// the scanner protects every checkout and does not ship one user's path.
+function buildMachineMarkers() {
+  const markers = new Set(["SECRET-KEY-MUST-NOT-BE-LOGGED"]);
+  for (const value of [
+    process.env.USERPROFILE,
+    process.env.HOME,
+    process.cwd(),
+  ]) {
+    if (!value) continue;
+    const normalized = value.replace(/[\\/]+$/, "");
+    if (normalized.length >= 6) markers.add(normalized);
+  }
+  return [...markers];
+}
 
 export function sha256Buffer(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
@@ -169,7 +174,7 @@ export async function scanRelease(root, options = {}) {
     const info = await stat(path);
     if (info.size <= 2 * 1024 * 1024 && rel !== officialInstaller) {
       const buffer = await readFile(path);
-      for (const needle of BINARY_NEEDLES) {
+      for (const needle of buildMachineMarkers()) {
         if (hasNeedle(buffer, needle)) {
           messages.push(rel + ": contains build-machine/private marker " + needle);
         }

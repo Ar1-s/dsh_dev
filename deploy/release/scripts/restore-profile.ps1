@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [string]$BackupRoot = (Join-Path $env:LOCALAPPDATA 'DSH-v1.5\backup'),
-    [string]$ProfileDirectory = (Join-Path $env:USERPROFILE '.dsh\profiles\desktop'),
+    [string]$ProfileDirectory = $(if ($env:DSH_HOME) { Join-Path $env:DSH_HOME 'profiles\desktop' } else { Join-Path $env:USERPROFILE '.dsh\profiles\desktop' }),
     [string]$Backup = '',
     [string]$AppProcessName = 'DeepSeek Harness',
     [switch]$List
@@ -84,12 +84,24 @@ foreach ($name in $configFiles) {
     }
 }
 
+function Copy-DirectoryContents {
+    param([string]$Source, [string]$Target)
+    New-Item -ItemType Directory -Path $Target -Force | Out-Null
+    foreach ($child in Get-ChildItem -LiteralPath $Source -Force) {
+        $childTarget = Join-Path $Target $child.Name
+        if ($child.PSIsContainer) {
+            Copy-DirectoryContents -Source $child.FullName -Target $childTarget
+        } else {
+            Copy-Item -LiteralPath $child.FullName -Destination $childTarget -Force
+        }
+    }
+}
+
 $laserSource = Join-Path $backupPath $laserRelative
 $laserRestored = $false
 if (Test-Path -LiteralPath $laserSource -PathType Container) {
     $laserTarget = Join-Path $ProfileDirectory $laserRelative
-    New-Item -ItemType Directory -Path $laserTarget -Force | Out-Null
-    Copy-Item -Path (Join-Path $laserSource '*') -Destination $laserTarget -Recurse -Force
+    Copy-DirectoryContents -Source $laserSource -Target $laserTarget
     $laserRestored = $true
 }
 
