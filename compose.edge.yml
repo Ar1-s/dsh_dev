@@ -1,0 +1,18 @@
+# #36 prototype: edge only. User DSH containers are created by provisioner.mjs
+# (docker create, no published ports). All names are dsh-life-* so stop.ps1
+# can remove exactly our resources and nothing else.
+name: dsh-life-proto
+services:
+  edge:
+    image: caddy:2.10-alpine
+    container_name: dsh-life-edge
+    ports:
+      - "127.0.0.1:38101-38199:38101-38199"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/srv:/srv:ro
+    networks: [dsh-life-net]
+    restart: "no"
+networks:
+  dsh-life-net:
+    name: dsh-life-net

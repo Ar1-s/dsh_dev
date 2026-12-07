@@ -1,77 +1,60 @@
-#Requires -Version 5.1
+# #36 prototype: bring up edge + provisioner + alice/bob + gateway.
+# Requires: Docker engine running, Node 22+ (set DSH_NODE if node is not on PATH).
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-Set-Location $root
+$node = if ($env:DSH_NODE) { $env:DSH_NODE } else { (Get-Command node -ErrorAction SilentlyContinue).Source }
+if (-not $node) { throw 'node not found; set DSH_NODE to a Node 22+ executable' }
+New-Item -ItemType Directory -Force -Path (Join-Path $root 'runtime') | Out-Null
 
-$node = $env:DSH_NODE
-if (-not $node) {
-  $cmd = Get-Command node -ErrorAction SilentlyContinue
-  if ($cmd) { $node = $cmd.Source }
-}
-if (-not $node) {
-  throw 'node not found: put node on PATH or set DSH_NODE to the bundled node.exe'
-}
-
-New-Item -ItemType Directory -Force -Path (Join-Path $root 'runtime\tokens') | Out-Null
-
-Write-Host 'starting alice/bob DSH + caddy edge...'
-docker compose -f (Join-Path $root 'compose.yml') up -d --wait
-
-function Wait-Token([string]$name) {
-  for ($i = 0; $i -lt 120; $i++) {
-    $log = (docker logs "dsh-proto-$name" 2>&1 | Out-String)
-    $match = [regex]::Match($log, 'token=([A-Za-z0-9_\-]+)')
-    if ($match.Success) { return $match.Groups[1].Value }
-    Start-Sleep -Seconds 1
+function Stop-Stale([string]$pidFile) {
+  if (Test-Path $pidFile) {
+    $old = (Get-Content $pidFile -Raw).Trim()
+    if ($old -and (Get-Process -Id $old -ErrorAction SilentlyContinue)) {
+      Stop-Process -Id $old -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 500
+    }
+    Remove-Item $pidFile -Force
   }
-  throw "token not found for $name; inspect: docker logs dsh-proto-$name"
+}
+Stop-Stale (Join-Path $root 'runtime\provisioner.pid')
+Stop-Stale (Join-Path $root 'runtime\gateway.pid')
+
+docker compose -f (Join-Path $root 'compose.edge.yml') up -d --wait
+if ($LASTEXITCODE -ne 0) { throw 'edge compose up failed' }
+
+$p = Start-Process -FilePath $node -ArgumentList 'provisioner.mjs' -WorkingDirectory $root -RedirectStandardOutput (Join-Path $root 'runtime\provisioner.log') -RedirectStandardError (Join-Path $root 'runtime\provisioner.err.log') -PassThru -WindowStyle Hidden
+$p.Id | Set-Content (Join-Path $root 'runtime\provisioner.pid')
+
+$deadline = (Get-Date).AddSeconds(30)
+$up = $false
+while ((Get-Date) -lt $deadline) {
+  try { Invoke-RestMethod 'http://127.0.0.1:38099/health' | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 }
+}
+if (-not $up) { throw 'provisioner did not come up; see runtime/provisioner.err.log' }
+if ($p.HasExited) { throw 'provisioner exited immediately (port conflict?); see runtime/provisioner.err.log' }
+
+$token = (Get-Content (Join-Path $root 'runtime\provisioner.token') -Raw).Trim()
+$headers = @{ 'X-Provisioner-Token' = $token }
+$existing = (Invoke-RestMethod 'http://127.0.0.1:38099/instances' -Headers $headers).instances
+foreach ($u in @(@{ user = 'alice'; role = 'admin' }, @{ user = 'bob'; role = 'user' })) {
+  $inst = $existing.($u.user)
+  if (-not $inst) {
+    Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:38099/instances' -Headers $headers -ContentType 'application/json' -Body ($u | ConvertTo-Json) | Out-Null
+  } elseif ($inst.state -eq 'destroyed') {
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:38099/instances/$($u.user)/rebuild" -Headers $headers -ContentType 'application/json' -Body '{}' | Out-Null
+  } elseif ($inst.state -ne 'running') {
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:38099/instances/$($u.user)/start" -Headers $headers -ContentType 'application/json' -Body '{}' | Out-Null
+  }
 }
 
-foreach ($name in @('alice', 'bob')) {
-  $token = Wait-Token $name
-  Set-Content -NoNewline -Path (Join-Path $root "runtime\tokens\$name.token") -Value $token
-  Write-Host "token ready: $name"
+$g = Start-Process -FilePath $node -ArgumentList 'gateway/server.mjs' -WorkingDirectory $root -RedirectStandardOutput (Join-Path $root 'runtime\gateway.log') -RedirectStandardError (Join-Path $root 'runtime\gateway.err.log') -PassThru -WindowStyle Hidden
+$g.Id | Set-Content (Join-Path $root 'runtime\gateway.pid')
+$deadline = (Get-Date).AddSeconds(20)
+$up = $false
+while ((Get-Date) -lt $deadline) {
+  try { Invoke-RestMethod 'http://127.0.0.1:38090/health' | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 500 }
 }
-
-# Caddy may start a moment after the DSH healthchecks.
-for ($i = 0; $i -lt 30; $i++) {
-  try {
-    $probe = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:38091/manifest.webmanifest' -TimeoutSec 2
-    if ($probe.StatusCode -eq 200) { break }
-  } catch {}
-  Start-Sleep -Seconds 1
-}
-
-$pidFile = Join-Path $root 'runtime\gateway.pid'
-if (Test-Path $pidFile) {
-  $old = Get-Content $pidFile -ErrorAction SilentlyContinue
-  if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
-  Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
-}
-
-$outLog = Join-Path $root 'runtime\gateway.log'
-$errLog = Join-Path $root 'runtime\gateway.err.log'
-$process = Start-Process -FilePath $node `
-  -ArgumentList @('gateway/server.mjs') `
-  -WorkingDirectory $root `
-  -RedirectStandardOutput $outLog `
-  -RedirectStandardError $errLog `
-  -WindowStyle Hidden `
-  -PassThru
-Set-Content -Path $pidFile -Value $process.Id
-
-$ready = $false
-for ($i = 0; $i -lt 30; $i++) {
-  try {
-    $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:38090/health' -TimeoutSec 2
-    if ($health.StatusCode -eq 200) { $ready = $true; break }
-  } catch {}
-  Start-Sleep -Milliseconds 500
-}
-if (-not $ready) { throw 'gateway did not become healthy; see runtime/gateway.err.log' }
-
-Write-Host ''
-Write-Host 'platform: http://127.0.0.1:38090/'
-Write-Host 'alice / alice-password  -> 38091 (管理员)'
-Write-Host 'bob   / bob-password    -> 38092 (普通用户)'
-Write-Host 'run test: node test.mjs'
+if (-not $up) { throw 'gateway did not come up; see runtime/gateway.err.log' }
+if ($g.HasExited) { throw 'gateway exited immediately (port conflict?); see runtime/gateway.err.log' }
+Write-Host 'gateway:     http://127.0.0.1:38090  (alice/alice-password admin, bob/bob-password user)'
+Write-Host 'provisioner: http://127.0.0.1:38099  (token: runtime/provisioner.token)'
