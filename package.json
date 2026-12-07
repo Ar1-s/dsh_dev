@@ -4,8 +4,9 @@
   "private": true,
   "description": "DSH internal deployment and plugin development",
   "scripts": {
-    "test": "node --test \"deploy/pack/test/*.test.mjs\" \"deploy/wrapper/test/*.test.mjs\" \"deploy/release/test/*.test.mjs\"",
+    "test": "node --test \"deploy/pack/test/*.test.mjs\" \"deploy/wrapper/test/*.test.mjs\" \"deploy/release/test/*.test.mjs\" \"deploy/launcher/test/*.test.mjs\"",
     "build:wrapper": "node deploy/wrapper/build.mjs",
+    "build:launcher": "node deploy/launcher/build.mjs",
     "release:build": "node deploy/release/cli.mjs build --lock release/plugins.lock.json --offline",
     "pack:scan": "node deploy/pack/cli.mjs scan",
     "pack:plan": "node deploy/pack/cli.mjs plan --lock release/plugins.lock.json --out .cache/v15-pack/plan.json",
