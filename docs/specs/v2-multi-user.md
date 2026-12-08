@@ -1,6 +1,6 @@
 # DSH 内网服务器 v2：多用户空间隔离与管理员权限 实施规格
 
-> 状态：**草稿 v0.9**（2026-12-07）——决策会 14 问已全部拍板（`docs/reviews/2026-12-07-v2-decision-agenda.zh.md`），#36 五项风险验证数据与 F3 三项 IT 门禁答复待回填；回填后升 v1.0 定稿。
+> 状态：**草稿 v0.10**（2026-12-08）——决策会 14 问已全部拍板（`docs/reviews/2026-12-07-v2-decision-agenda.zh.md`）；已吸收 [#61](https://github.com/Ar1-s/dsh_dev/issues/61) 动态活跃定版 10 条（2026-12-08）与 #36 step1/step2 实测数据（待 #36 定版）；F3 三项 IT 门禁答复仍待回填；回填并复核后升 v1.0 定稿（§18）。
 > 地图：[#22](https://github.com/Ar1-s/dsh_dev/issues/22) · 本规格票：[#28](https://github.com/Ar1-s/dsh_dev/issues/28) · 里程碑拆分票：[#27](https://github.com/Ar1-s/dsh_dev/issues/27)
 > 评审依据：`docs/reviews/2026-12-07-v2-plan-review.zh.md`（路线评审）· `docs/handoff/2026-11-30-v2-multi-user.zh.md`（研究交接）
 > DSH 版本锁定：**0.2.2-rc.5**。v2 全部结论以此版本为准；升级 DSH 必须先重跑 §16 风险清单中标 S 的接缝验证。
@@ -42,7 +42,7 @@
 | 项 | v2 决定 | 来源 |
 |---|---|---|
 | 隔离拓扑 | A：每用户独立 DSH 容器 + 每用户端口 authority + 浏览器直持该实例 `dsh-auth-*` cookie；平台网关零 DSH secret | #25（S）、#30 原型 15/15（S） |
-| 账号规模 | 账号 100+；**验收并发基线 10–20 @ 10.10.4.71**；超限排队/提示；50 并发是硬件里程碑不是软件任务 | 评审 §5.1（S：容量实测）、决策会 |
+| 账号规模 | 账号 100+；**验收并发基线 10–20 @ 10.10.4.71**（与动态活跃预算闸的口径衔接见 §16 风险 11）；超预算 LRU 先睡、无可睡才 503（§7.4）；50 并发是硬件里程碑不是软件任务 | 评审 §5.1（S：容量实测）、决策会、#61（D） |
 | 角色模型 | 单 `admin` 角色，`users.role` 枚举（`admin`/`user`），≤2 个 active 管理员，不做复杂 RBAC | A1（D） |
 | 首管引导 | 一次性 CLI `create-first-admin`；仅 `users` 空时成功，重跑拒绝，无默认密码 | A2（D，机制承 #29 S） |
 | 认证 | 本地账号/密码（Argon2id）；不接 SSO/LDAP/MDM/公司 CA；v2 不强制 MFA | handoff §3.2、F2（D） |
@@ -53,11 +53,17 @@
 | 迁移 | 复制式：v1 数据复制给首管，v1 卷只读保留 30 天回滚点；v1 cookie 全局失效 | E2（D） |
 | 批量导入 | `create-users --from users.csv`（随机初始密码 + 首登强制改密）；不做组织架构 | E1（D） |
 | 数据落点 | DSH 数据卷放 `/data`（根盘只剩 94G）；每实例 cgroup 限额（共享机） | 评审 §5.1（S） |
+| 动态活跃 | 睡/醒 = `docker stop/start`（保端口/secret/卷）；T_idle 30min + 忙碌闸 + liveConns=0 硬条件；RAM 预算 12 GiB / K_max≈8 / 每容器 2 GiB；always-on 仅首个管理员 | #61 定版（D）、#36（S） |
 
 ### 1.3 明确不做（v2）
 
 - 即时插件 fan-out（owner 会话持有 + 五态状态机 + 补偿回滚）——列 v3 候选。
-- warm pool 预热实例池——按需启动 + 等待页，#36 实测延迟后维护者不满意再独立增量。
+- warm pool 预热实例池——按需唤醒 + 透明重试，#36 实测延迟后维护者不满意再独立增量。
+- 专门「唤醒中」页——透明重试 + 客户端原生重连（#61 第 3 条）。
+- `docker pause`/CRIU 作睡/醒原语——pause 不释放 RAM；CRIU 在 WSL2/stock Docker 不可用（#61）。
+- CPU/网络阈值忙碌近似——漏判等 LLM 的低 CPU 忙碌、误判启动突发；用 `/api/session/list` 的 `running` 布尔（#61 第 7 条）。
+- provisioner 用 v2 API 凭据轮询——内存态、socket 关闭即撤销；用 v1 cookie 代签（#61 第 9 条）。
+- always-on 扩到 VIP/多管理员——仅首个管理员（#61 第 5 条）。
 - MFA / `login_challenges` 表——缓建；补偿控制 = 强密码 + 登录限速 + 源 IP 限制（源 IP 策略待 F3）。
 - 组织架构 / 按用户或组的插件策略例外（D3）。
 - `roles`/`user_roles` 通用 RBAC 双表、`instance_credentials` 表（B 方案专用，A 不需要）。
@@ -83,6 +89,12 @@
 | desired / applied | 插件策略两态：中央 `plugin_policy` 表为 desired；provisioner 渲染进 profile 后随实例下次启动成为 applied |
 | 首管 | 首个管理员，v1 数据的迁入者，由一次性 CLI 创建 |
 | `session_epoch` | `users` 表单调计数；停用/删除/改密/改角色时 bump，平台会话校验失败即登出（S，#29） |
+| 运行态（running）/ 停止态（stopped） | 实例进程在跑、占 RAM / 进程已退出、RAM 已释放但身份、数据、凭据在卷、可随时恢复；停止态 ≠ OS 睡眠（#61，根 `GLOSSARY.md`「生命周期」节） |
+| 动态活跃集（active set） | 某时刻运行态实例的集合；策略目标 = 只为「正在用」的用户付 RAM（#61） |
+| 空闲停止（idle-stop）/ 唤醒（wake） | 超 T_idle 无活动且无忙碌时停实例释放内存 / 把停止态实例恢复运行并让回来的浏览器无感接上（#61） |
+| 忙碌闸（busy-gate） | `running=true` 或 `pendingInput` 非空即忙碌、不睡；即使无人连着（#61 第 7 条） |
+| RAM 看门狗（RAM watchdog） | 实测运行态总内存超预算 → LRU 停最久不活跃者兜底（#61 第 4 条） |
+| T_idle / liveConns / K_max | 30min 无活动阈值 / 前置代理按用户数的 ESTABLISHED 连接数 / 运行态实例上限（≈8，待校准）（§7.4） |
 
 ---
 
@@ -104,7 +116,7 @@
 |---|---|---|
 | 对话隔离 | 每用户独立 DSH_HOME（容器内 sessions/storages/attachments/credentials 都在 DSH_HOME）；管理面任何组件不挂 DSH_HOME、不持 DSH cookie、不代理 session API；启动/CI 断言挂载表 | S（#34/#31） |
 | 工作区隔离 | 共享 workspace 根 `/data/workspaces/` + 每用户子目录（目录名 = 不可变 `users.id`）；用户容器只挂自己的子目录 | S（#31） |
-| 进程/文件隔离 | 每用户独立容器；跨用户 uid/gid 与 `.credentials.yaml`（0600）隔离实证列 #36 验证项 | U（待 #36） |
+| 进程/文件隔离 | 每用户独立容器；**隔离边界 = 挂载拓扑，不是 uid**：镜像内 DSH 全跑 uid 1000，误配双卷实证可跨读他人 0600 凭据（#36 step1 FINDING）；CI/启动断言每用户容器只挂自己的 workspace 子目录与 DSH_HOME 卷 | S（#36 step1，待定版） |
 | 平台数据 | 独立 Postgres 容器（不与既有业务库混用），compose 内部网络，端口不发布 | S（handoff §4） |
 | 控制面 secret | provisioner 预写的 `.credentials.yaml` browser-session secret 只在 provisioner/前置层与实例卷内；中央网关零 secret | D（评审 §3.2） |
 
@@ -137,8 +149,8 @@
 |---|---|---|
 | platform-gateway | 平台登录/会话（§5）、302 跳转、`/admin` 管理 API 与 UI 前端、中央审计写入 | 不持 DSH secret；不代理任何用户实例流量；不挂 workspace |
 | admin-files | 管理员文件面：只读浏览/预览/下载 + 受控写（§9） | 不挂 DSH_HOME；不转发 `workspaceFiles.*`（S，#34：允许绝对路径） |
-| provisioner | 实例创建/启动/停止/重建（固定模板）、端口分配、`.credentials.yaml` 预写、`cordis.patch.yml` 渲染、front-caddy 路由增删与重启重放、空闲回收 | 不给任何组件提供跨用户数据读取 |
-| front-caddy | 用户端口池发布；每端口同模板路由（deny + 反代）；生产期 TLS 终止 + `Set-Cookie` 补 `Secure` | 不做认证判断（认证在 DSH 实例内）；不显式 `header_up Host`（S，#30：丢端口 → Origin 403） |
+| provisioner | 实例创建/启动/停止/重建（固定模板）、端口分配、`.credentials.yaml` 预写、`cordis.patch.yml` 渲染、front-caddy 路由增删与重启重放、活动追踪 + 睡眠调度 + 按需唤醒 + RAM 预算闸（§7.4） | 不给任何组件提供跨用户数据读取 |
+| front-caddy | 用户端口池发布；每端口同模板路由（deny + 反代 + `handle_errors` 唤醒拦截 §7.2）；生产期 TLS 终止 + `Set-Cookie` 补 `Secure` | 不做认证判断（认证在 DSH 实例内）；不显式 `header_up Host`（S，#30：丢端口 → Origin 403） |
 | postgres | 平台 7 表（§6） | 不存 DSH 对话历史（S，#29） |
 | dsh-\<user\> | 该用户的完整 DSH rc.5 | 不挂 Docker socket；不发布端口；只挂自己的 workspace 子目录与 DSH_HOME 卷 |
 
@@ -179,14 +191,16 @@ docker compose exec provisioner create-first-admin --username <name>
 
 ### 5.4 实例凭据：provisioner 预写，替代 URL token 流
 
-原型（#30）的 `docker logs` 抓 launch token → `302 /?token=...` 流有三个弱点：token 进 URL/访问日志/浏览器历史；launch token 进程生命周期内可重复 exchange（S）；抓日志脆弱。**v2 规范流**（D，评审 §3.2；#36 验证项①）：
+原型（#30）的 `docker logs` 抓 launch token → `302 /?token=...` 流有三个弱点：token 进 URL/访问日志/浏览器历史；launch token 进程生命周期内可重复 exchange（S）；抓日志脆弱。**v2 规范流**（D，评审 §3.2；#36 step1 verify A/B 已实证，待定版）：
 
 1. provisioner 创建实例时生成 32B browser-session secret，**直接预写**该实例 DSH_HOME 的 `.credentials.yaml`（`client-connection/browser-session`，格式 S #34），0600，不落任何共享卷。
 2. 平台登录成功后，gateway 发一次性跳转票据（Postgres `sessions.handoff_token` 一行记账：单次使用、60s TTL、用后即焚），302 到 `http(s)://<ip>:<port>/?handoff=<token>`。
 3. 前置代理层的凭据端点完成一次性 exchange：校验票据（查库核销）→ 用该实例 secret 代签 `dsh-auth-<sha256(authority)>` cookie（代签可行性 S #34）→ `Set-Cookie` → 302 到 `/`。secret 只在 provisioner/前置层，不进中央网关（网关只发票据、不见 secret），与 A 的「网关零 secret」原则一致。
-4. 降级路径（仅当 #36 证明预写不可行）：回退原型 token 流，但必须满足评审 §5.4：前置日志脱敏、平台侧一次性记账、`.credentials.yaml` 0600。回退须回写本规格。
+4. 降级路径（未触发：#36 step1 已实证预写可行；保留为应急预案）：回退原型 token 流，但必须满足评审 §5.4：前置日志脱敏、平台侧一次性记账、`.credentials.yaml` 0600。回退须回写本规格。
 
 `handoff` 票据经 URL 但单次即焚且不进日志（前置 deny 日志记录 query 脱敏，§12.2）；相比原型 launch token（可重复 exchange），窗口收窄为一次（D）。
+
+**控制面轮询凭据（#61 第 9 条，D）**：provisioner 的忙碌轮询与唤醒后探活使用 **v1 owner cookie**——从该用户卷内 `.credentials.yaml` 的 browser-session secret 离线代签（S #34、#36 step1），**跨 stop/start 存活、不重发**；**不用 v2 API 凭据**（内存态、socket 关闭即撤销，每次重启都得重取 launch token，S `research/dsh-idle-wake-signals.md` §2.4）。代签 = 持有 owner 能力：secret 只在控制面，按最高敏感度保护（§12.3、§16 风险 6）。
 
 ### 5.5 TLS 形态（F1，上线门禁）
 
@@ -205,7 +219,7 @@ docker compose exec provisioner create-first-admin --username <name>
 | `users` | `id`（不可变，作 workspace 子目录名）、`username` 唯一、`password_hash`、`role ∈ {admin,user}`、`status ∈ {active,disabled,deleted}`、`session_epoch`、`must_change_password`、`created_at`、`last_active_at`、`deleted_at`、`purge_after` | 删除 = 30 天墓碑：`status=deleted` + `deleted_at`，到期由回收任务置 `purged`（A4） |
 | `sessions` | `id`、`user_id`、`token_sha256`、`epoch`（签发时 `session_epoch` 快照）、`expires_idle`、`expires_absolute`、`handoff_token`（一次性跳转票据，nullable，60s TTL） | 只存 SHA-256；epoch 不匹配即失效 |
 | `workspaces` | `user_id`、`root_path`（`/data/workspaces/<users.id>`）、`status ∈ {active,pending_purge,purged}`、`purge_after` | `root_path` 与 `instances.dsh_home_path` **分离是存储层边界**（S），不得合并 |
-| `instances` | `user_id`、`port` 唯一（38001–38999，终身稳定）、`container_name`、`dsh_home_path`、`state ∈ {stopped,starting,running,unhealthy}`、`last_started_at` | 端口分配器唯一真源；重建/恢复保号 |
+| `instances` | `user_id`、`port` 唯一（38001–38999，终身稳定）、`container_name`、`dsh_home_path`、`state ∈ {stopped,starting,running,unhealthy}`、`last_started_at`、`last_http_activity_at`（front 访问日志按用户归因）、`always_on`（bool，仅首管 true） | 端口分配器唯一真源；重建/恢复保号；睡眠调度读 `last_http_activity_at`/`always_on`（§7.4，D） |
 | `plugin_policy` | `plugin_id`（PK，全局唯一）、`enabled`、`reason`、`operator`（人类管理员 `users.id`）、`updated_at` | desired 状态唯一权威（D1）；无 per-user 例外表（D3） |
 | `audit_events` | `id`、`actor_user_id`（人类身份）、`action`、`target`、`detail JSONB`、`request_id`、`instance_id`、`outcome ∈ {ok,denied}`、`created_at` | 拒绝也记（§12.2） |
 | `login_attempts` | `username`、`ip`、`attempted_at`、`outcome` | 限速/锁定用 |
@@ -219,7 +233,7 @@ DSH 对话历史**不入 Postgres**（S）；平台库不存任何对话内容�
 ### 7.1 登录流（规范性时序）
 
 1. 浏览器 → `:38000/login`（gateway）；POST 凭据 → Argon2id 校验 + `login_attempts` 记账 + `session_epoch` 快照入 `sessions`。
-2. 成功且 `must_change_password` → 强制改密页；否则查 `instances`：`state=running` 直接 3；否则 provisioner 异步拉起（§7.4 等待页）。
+2. 成功且 `must_change_password` → 强制改密页；否则 gateway `/launch` 先调 provisioner `/wake`（§7.4：实例不存在 → 按固定模板创建；`stopped` → 幂等 `docker start` + v1 cookie 探活到 healthy；预算闸见 §7.4）→ running 后走 3。**无专门「唤醒中」页**（#61 第 3 条）：显式登录由服务端等唤醒完成再 302；隐式回访靠边缘透明重试（§7.2）。
 3. gateway 生成 `handoff_token`（单次、60s）→ `302 http(s)://<ip>:<port>/?handoff=<token>`。
 4. front-caddy 该端口路由组把 `/?handoff=` 交给凭据端点：核销票据 → 代签 `dsh-auth-<sha256(authority)>`（30 天，S #34 默认）→ 302 `/`。
 5. 此后浏览器与该端口直连（WebSocket `/api/remote.mux` 必须转发，S #34）；gateway 不在数据路径上。
@@ -236,13 +250,14 @@ deny（403，记审计）：
   /api/admin/plugins/*        # admin 插件面（普通用户与管理员实例一律 deny，D2 不豁免）
   /plugins/events             # 未认证泄露插件图
 handoff：/?handoff=<token> → 凭据端点（§5.4）
+wake：handle_errors 502 503 → provisioner /wake/:user（幂等 start + v1 cookie 探活）→ 302 回原 URL（#61 第 10 条）
 其余：reverse_proxy dsh-<user>:<内部端口>（保留默认 Host；禁止 header_up Host）
 生产期：tls <IP-SAN 证书> + Set-Cookie 补 Secure
 ```
 
 管理员实例使用**完全相同**的模板（D2）：管理员管理插件只走 `/admin` 插件策略页写 `plugin_policy` 表，不需要原生 `/api/pluginManager/*`；模板零分叉。
 
-### 7.3 动态路由管理与一致性（U，#36 验证项②⑤）
+### 7.3 动态路由管理与一致性（S 原型实证：#36 step1 verify D/H，待定版；生产 CI/运行时断言为 M2 实现项）
 
 - 机制：provisioner 经 **Caddy admin API** 增删路由（评审 §3.3 推荐 1）；不手写静态 block；Caddy 开 `autosave`，且配置真源 = Postgres `instances` 表——Caddy 重启/重建后 provisioner 全量重放。
 - 一致性断言（安全边界，CI + 运行时双份）：
@@ -250,14 +265,29 @@ handoff：/?handoff=<token> → 凭据端点（§5.4）
   - 运行时：provisioner 定期 GET Caddy config，断言每个已发布端口的路由组含全部 deny 项，缺失即告警并自动修复重放；
   - 验收 C-4（§14）：对任意用户端口直发 `POST /api/pluginManager/setPluginEnabled`、`GET /plugins/events` 必须 403 且落审计。
 
-### 7.4 实例生命周期（D，评审 §4.3；数据 U 待 #36 验证项③）
+### 7.4 实例生命周期与动态活跃（#61 定版 10 条；实测 S #36 step1/step2，待定版）
 
-- 按需启动：登录时 `state≠running` 则拉起，浏览器显示「实例启动中」等待页（gateway 轮询 `instances.state`）；首启 18–27s、热启 7–8s（S #25）为体验预算基线。
-- 空闲回收：`last_active_at` 超 **2 小时**（默认值，D，可配置）→ provisioner stop（不删容器不删卷）；回访走热启。
-- 并发上限：**10**（10.10.4.71 当前可用 15.7 GiB，S）；达到上限时新拉起请求排队并在等待页提示位次；上限是配置项，加 RAM/独立机后调高（50 并发 = 硬件里程碑）。
-- 每实例 cgroup 限额（共享机上有 big data/devplatform/MES）：内存限额实施票定（D，参考 idle 425–435 MiB + 峰值余量）。
-- 健康检查：provisioner 周期探活，`unhealthy` 自动重启（数据在卷，重启不丢，S）；连续失败告警。
-- 明确不做：warm pool（§1.3）。
+**原语**：睡/醒 = `docker stop/start`（保端口/secret/卷；非 OS 睡眠，无 pause/CRIU）。睡眠不丢数据；唤醒**免重登录**——v1 cookie 无状态 HMAC + 签名密钥在卷（S `research/dsh-idle-wake-signals.md` §2.2；#36 verify I/J 实证 stop/start 后旧 cookie 仍 200）。
+
+**活动追踪**（provisioner 每 30s 轮询，三信号，#61 第 7/8 条）：
+
+1. `liveConns`：前置代理容器内 `netstat` 按用户容器 IP:内部端口数 ESTABLISHED（S 原型实证；访问日志对挂着的 WS 有盲区，netstat 补）。
+2. 忙碌闸：持 v1 owner cookie（§5.4）对每个 running 用户 `POST /api/session/list`：`running=true` **或** `pendingInput` 非空（等用户输入/审批）即忙碌（S rc.5 源码：`running` 覆盖整个 turn，含等 LLM 返回的低 CPU 窗口）。
+3. `lastHttpActivity`：front 访问日志按用户归因（HTTP 完成才记），写 `instances.last_http_activity_at`。
+
+**睡眠硬条件**（三条同时满足，#61 第 8 条）：`liveConns=0` **AND** 无忙碌会话 **AND** `now − lastHttpActivity > T_idle`（**T_idle = 30min**，与平台会话 idle 对齐；#61 已拍板，改动须回写本规格）。开着空闲标签页 = 人在场，**不睡**；浏览器关了但 agent 在跑，**绝不睡**（硬要求，#61 第 2 条）。maintenance 盲区接受（§16 风险 12）。
+
+**always-on 白名单**：**仅首个管理员**（#61 第 5 条）；其余用户（含其他管理员）一律参与 idle-stop。
+
+**唤醒流**（#61 第 10 条）：显式 gateway `/launch` 先 `/wake`；隐式边缘 `handle_errors` 502/503 → provisioner `/wake/:user`（幂等 `docker start` + v1 cookie 轮询探活到 healthy）→ **302 回原 URL**。开着的标签页靠客户端**无限自动重连**兜底（cap 500ms→10s，S rc.5 源码；71 boot 均值 8.6s 在窗口内），start 后 ≤10s 自动恢复、免重登录；**无专门「唤醒中」页**（#61 第 3 条）。`/wake` 语义 = 确保 running，含首次创建（D）。
+
+**预算闸**（#61 第 4/6 条）：RAM 预算 **12 GiB**、**K_max≈8**（按活跃 1.5 GiB/人估算；**终值由 #36 step2 曲线校准**，§16 风险 11）；**每容器 2 GiB 硬上限**（`--memory 2g`；#36 step2 曲线在 1g 限额下实测，校准时注意口径）；**RAM 看门狗**：实测运行态总内存超预算 → LRU 停最久不活跃者。超预算新唤醒：**LRU 先睡**腾位；无可睡（全 always-on 或忙碌/开页）才 **503 + Retry-After** 拒绝。
+
+**健康检查**：provisioner 周期探活，`unhealthy` 自动重启（数据在卷，重启不丢，S）；连续失败告警。
+
+**体验预算基线**（S #36，待定版）：71 隔离 10 并发 ramp 11.5s、boot 均值 8.6s（6.4–9.8s）、idle 322 MiB/实例；本地 3 并发 boot 均值 25.1s、idle 326 MiB。本地主机不跑 10 并发（维护者拍板），权威曲线以 71 为准。
+
+**明确不做**：warm pool（§1.3）、专门唤醒中页、pause/CRIU、CPU 阈值近似、v2 API 凭据轮询（§1.3）。
 
 ---
 
@@ -391,7 +421,7 @@ provisioner 启动/重建实例前
 | secret | 持有者 | 落点 |
 |---|---|---|
 | 平台会话 token（SHA-256 后） | Postgres | `sessions` |
-| 实例 browser-session secret（32B） | provisioner 预写 → 实例自身 | 实例 DSH_HOME `.credentials.yaml` 0600；**不进**中央网关、不进共享卷、不进日志 |
+| 实例 browser-session secret（32B） | provisioner 预写 → 实例自身；provisioner 读卷内 secret 代签 v1 cookie 用于轮询/探活（#61 第 9 条） | 实例 DSH_HOME `.credentials.yaml` 0600；代签仅在控制面；**不进**中央网关、不进共享卷、不进日志 |
 | handoff 票据 | Postgres（60s 单次） | `sessions.handoff_token` |
 | Docker socket | 仅 provisioner | 用户容器一律不挂 |
 | `X-Admin-Token` | 不作为人员身份 | 仅审计指纹（承 v1） |
@@ -403,8 +433,10 @@ provisioner 启动/重建实例前
 ### 13.1 容量基线（规范性降档，S 实测）
 
 - **v2 验收基线 = 10–20 并发 @ 10.10.4.71**（可用 RAM 15.7 GiB；10 并发 ≈ 4.3 GiB）。
-- 50 并发 ≈ 21–22 GiB：**不可行**，属硬件里程碑（加 RAM/独立机，F3）；100 idle ≈ 42–44 GiB 不可行——「100+ 账号」指账号规模，同时在线实例受并发上限（§7.4）约束，超限排队/提示。
-- 单实例预算：idle 425–435 MiB、首启 18–27s、热启 7–8s、5 并行首启 116s（S #25/#30）。
+- 50 并发 ≈ 21–22 GiB：**不可行**，属硬件里程碑（加 RAM/独立机，F3）；100 idle ≈ 42–44 GiB 不可行——「100+ 账号」指账号规模，同时运行实例受动态活跃预算闸（§7.4：K_max≈8 + LRU + 503）约束。
+- 单实例预算（本地基线）：idle 425–435 MiB、首启 18–27s、热启 7–8s、5 并行首启 116s（S #25/#30）。
+- **71 隔离实测（#36 step2，待定版）**：10 并发 ramp 11.5s、boot 均值 8.6s（6.4–9.8s）、idle 322 MiB/实例（318–328）、峰值总 3245 MiB @43.5s（1g 限额下实测）。本地主机不跑 10 并发（维护者拍板），权威曲线以 71 为准。
+- 动态活跃预算（§7.4，#61）：RAM 12 GiB / K_max≈8 / 每容器 2 GiB；「10–20 并发」验收基线与预算闸的口径衔接见 §16 风险 11。
 
 ### 13.2 部署形态
 
@@ -424,7 +456,7 @@ provisioner 启动/重建实例前
 
 ## 14. 验收清单
 
-> 每条实施票的 DoD 必须引用本清单条目编号。U 级数据（并发曲线等）由 #36 回填后本清单才算可执行完整。
+> 每条实施票的 DoD 必须引用本清单条目编号。U 级数据（并发曲线等）v0.10 已回填 #36 实测（待定版）；#36 定版关票后本清单才算可执行完整。
 
 ### A. 拓扑与部署
 
@@ -447,7 +479,7 @@ provisioner 启动/重建实例前
 - C-3 用户在 workspace 建 `evil -> /etc` symlink：管理面读取被 openat2 拒绝并审计；绝对路径请求（`/data/dsh-homes/...`）被 containment 拒绝。
 - C-4 任意用户端口直发 `POST /api/pluginManager/setPluginEnabled`、`GET /api/admin/plugins/*`、`GET /plugins/events` = 403 + denied 审计；**管理员自己的端口同样 403**。
 - C-5 管理 API 用户对象响应字段 = §10.2 allowlist 闭合集合（schema 断言，多一个字段即 CI 失败）。
-- C-6 跨用户文件隔离：alice 容器内 shell 读不到 `/data/workspaces/<bob-id>` 与 bob 的 DSH_HOME（#36 实证方法回填）。
+- C-6 跨用户文件隔离：alice 容器内 shell 读不到 `/data/workspaces/<bob-id>` 与 bob 的 DSH_HOME；实证方法 = 挂载审计 + 误配双卷跨读探针（#36 step1 verify F/FINDING：边界 = 挂载拓扑，不是 uid）。
 
 ### D. 插件策略（对应 #26 七条）
 
@@ -475,11 +507,14 @@ provisioner 启动/重建实例前
 
 ### G. 容量与生命周期
 
-- G-1 10 实例并行拉起：内存/时间曲线记录（#36 数据回填阈值）；cgroup 限额生效（超限实例被限不被杀宿主）。
-- G-2 登录未运行实例 → 等待页 → running 后自动进入；首启 ≤30s（S 基线 18–27s）。
-- G-3 空闲 2h（测试可缩短）自动 stop；回访热启 ≤10s（S 基线 7–8s）。
-- G-4 并发上限打满：新请求排队并显示位次；不 OOM 宿主。
-- G-5 Caddy/front 重启后 provisioner 全量重放路由，deny 断言（D-7）仍通过。
+- G-1 10 实例并行拉起（**71 隔离环境**，本地不跑 10 并发）：内存/时间曲线记录（#36 step2 已回填：ramp 11.5s / boot 均值 8.6s / idle 322 MiB / 峰值总 3245 MiB，待定版）；cgroup 限额生效（2 GiB 上限，超限实例被限不被杀宿主）。
+- G-2 登录未运行实例 → `/wake` → running 后自动进入；**无专门唤醒中页**；首启 ≤30s 预算（71 实测均值 8.6s，本地基线 18–27s）。
+- G-3 睡眠硬条件：空闲 >30min（测试可缩短）**AND** liveConns=0 **AND** 无忙碌 → stop；回访边缘 502→`/wake`→302 回原 URL，旧标签页 ≤10s 自动恢复、**免重登录**。
+- G-4 预算闸：K_max 打满且全忙碌/开页（无可睡）→ 新唤醒 **503+Retry-After**；有可睡 → **LRU 先睡**再唤醒成功；RAM 看门狗实测超预算触发 LRU；不 OOM 宿主。
+- G-5 Caddy/front 重启后 provisioner 全量重放路由，deny 断言（D-7）仍通过（模板含 wake 路由）。
+- G-6 忙碌闸：浏览器关闭但 agent 在跑（`running=true`）→ **不睡**；`pendingInput` 非空（等输入/审批）→ **不睡**；开着空闲标签页（liveConns>0）→ **不睡**。
+- G-7 always-on：首管实例空闲也不睡；其他管理员正常参与 idle-stop。
+- G-8 唤醒幂等：并发 `/wake` 同一用户 → 单次 `docker start`；探活用 v1 cookie，跨 stop/start 不重发。
 
 ### H. TLS 演练（M5，上线门禁）
 
@@ -495,7 +530,7 @@ provisioner 启动/重建实例前
 |---|---|---|---|
 | **M0 主机加固** | §12.1 四项（改密/密钥、ufw、5432 收回、v2 Postgres 不发布） | 扫描复核 | F3 源 IP 策略答复（可先按维护者 IP 白名单临时执行） |
 | **M1 认证与用户** | Postgres 7 表、gateway 登录/会话/限速、`create-first-admin`、`create-users`、用户 CRUD API、`session_epoch` 联动 | A-3、B 组 | M0 |
-| **M2 工作区与路由（provisioner 核心）** | 端口分配器、实例模板创建/启停/重建/健康检查、`.credentials.yaml` 预写 + handoff exchange、front-caddy 动态路由 + 重放 + 一致性断言、等待页、空闲回收、并发上限 | A-1/2、C-1、G 组 | M1；#36 验证项①②③⑤数据回填 |
+| **M2 工作区与路由（provisioner 核心）** | 端口分配器、实例模板创建/启停/重建/健康检查、`.credentials.yaml` 预写 + handoff exchange、front-caddy 动态路由 + 重放 + 一致性断言 + wake 拦截、活动追踪（liveConns/忙碌闸）、睡眠调度（T_idle 30min）、按需唤醒（`/wake`）、RAM 预算闸（LRU/看门狗） | A-1/2、C-1、G 组 | M1；#36 五项数据已回填（v0.10），待定版关票 |
 | **M3 管理员** | /admin UI 四页、admin-files 双容器（或可选单容器）、openat2 文件面、配额展示、中央审计与查询页、移动端只读 | C-2/3/5、E 组 | M2 |
 | **M4 插件策略** | `plugin_policy` 页与表、provisioner 启动前渲染、deny 模板全量下发、审计前后值 | C-4、D 组 | M2（渲染依赖 provisioner）、M3（UI） |
 | **M5 迁移与验收** | v1→v2 六步迁移实弹、TLS 形态演练（自签）、容量实测回填 G-1 阈值、全量验收清单跑通、F3 三项门禁关闭 | F、G、H 组 | M1–M4；F3 IT 答复 |
@@ -508,8 +543,8 @@ provisioner 启动/重建实例前
 
 | # | 风险/未决 | 等级 | 关闭处 |
 |---|---|---|---|
-| 1 | F3 三项 IT 门禁未答复：防火墙/源 IP 策略（开 100+ 端口前必答）、独立主机或加 RAM 预算（决定并发上限 10 还是 20+）、备份 RPO/RTO 与存放 | U | #35 跟踪；M0/M5 门禁 |
-| 2 | #36 五项风险验证未跑：①凭据预写 + 一次性 exchange ②Caddy 动态路由 + 重启重放 ③10 并发内存/时间曲线 ④跨用户 uid/gid 与 `.credentials.yaml` 隔离实证 ⑤deny 一致性断言。§5.4/§7.3/§7.4/§8.1 相关设计在验证前均为 U；①失败有降级路径（§5.4 第 4 条） | U | #36；M2 前回填 |
+| 1 | F3 三项 IT 门禁未答复：防火墙/源 IP 策略（开 100+ 端口前必答）、独立主机或加 RAM 预算（决定 RAM 预算/K_max 终值与验收并发 10 还是 20+）、备份 RPO/RTO 与存放 | U | #35 跟踪；M0/M5 门禁 |
+| 2 | #36 五项验证**已实证并回填 v0.10**（step1 本地 verify 20/20：①A/B ②H ④F+FINDING ⑤D；step2 71 10 并发曲线：③）；**待维护者定版**，#36 关票前相关 S 标注均带「待定版」；①降级路径未触发（§5.4 第 4 条） | S（待定版） | #36 定版关票；M2 前置 |
 | 3 | HTTP 开发形态：`__Host-dsh_sid`/`Secure` 不成立，平台会话与 DSH cookie 属性均降级；整个开发/验收在 HTTP 跑完，切 TLS 当天等价于换 origin | U | §5.1 降级开关 + M5 H 组演练 |
 | 4 | TLS 切换/换端口 = authority 变化：cookie 全失效、PWA 重装重登；上线窗口需公告 | S（机制）/D（流程） | §5.5、H-2 |
 | 5 | rc.5 单 owner：任何有效 `dsh-auth-*` 都是 owner，插件管控**唯一**边界是前置 deny 模板一致性；模板漂移 = 即时漏洞 | S | §7.3 双份断言、D-7、C-4 |
@@ -518,6 +553,9 @@ provisioner 启动/重建实例前
 | 8 | 无硬配额：ext4 未开 project quota，`du` 软限只能事后告警，单用户可写满 `/data` | S | §8.4；F3 若换 xfs/独立机可升级硬配额 |
 | 9 | 容量基线已降档 10–20：需求原文「并发 10–50」的上半区在当前硬件不可达；50 并发验收在加 RAM/独立机前**天然跑不过** | S | §13.1；F3 |
 | 10 | DSH 升级风险：v2 全部接缝结论锁 rc.5；升级需重跑 S 级验证（cookie 格式、launch token、pluginManager 鉴权、workspaceFiles 绝对路径） | D | §13.4 |
+| 11 | K_max≈8 与 RAM 预算 12 GiB 为**估算**（活跃 1.5 GiB/人）；idle 322 MiB 已实测但活跃峰值未测；终值由 #36 step2 曲线校准。「10–20 并发验收基线」与预算闸的口径衔接（并发 = 活跃用户还是在线账号）未拍板 | U | #36 定版 + 维护者校准；§7.4/§13.1 |
+| 12 | maintenance 盲区（**已接受**，#61 第 7 条）：压缩/维护期间对外 `status='idle'`，可能被睡；睡后唤醒即恢复，低风险；maintenance 期间是否有其它外部忙碌标志未核实 | D（已接受） | #61 定版；研究笔记 §2.5 |
+| 13 | 唤醒无感恢复**端到端 UX 未实测**：源码链路 + 官方 e2e + #36 stop/start 探活（旧 cookie 仍 200）支持，但浏览器 ≤10s 自动恢复全流程未实证 | U | M2 验收 G-3；研究笔记 §2.5 |
 
 ---
 
@@ -528,7 +566,8 @@ provisioner 启动/重建实例前
 - 地图 [#22](https://github.com/Ar1-s/dsh_dev/issues/22)；本规格 [#28](https://github.com/Ar1-s/dsh_dev/issues/28)；拆分 [#27](https://github.com/Ar1-s/dsh_dev/issues/27)。
 - 决策会（2026-12-07，14 问全拍板）：`docs/reviews/2026-12-07-v2-decision-agenda.zh.md`；收口产出：[#23](https://github.com/Ar1-s/dsh_dev/issues/23)、[#24](https://github.com/Ar1-s/dsh_dev/issues/24)、[#26](https://github.com/Ar1-s/dsh_dev/issues/26) 最后一条评论。
 - 路线评审：`docs/reviews/2026-12-07-v2-plan-review.zh.md`；研究交接：`docs/handoff/2026-11-30-v2-multi-user.zh.md`。
-- 生产门禁：[#35](https://github.com/Ar1-s/dsh_dev/issues/35)（F3 四问）；风险验证：[#36](https://github.com/Ar1-s/dsh_dev/issues/36)（五项）。
+- 生产门禁：[#35](https://github.com/Ar1-s/dsh_dev/issues/35)（F3 四问）；风险验证：[#36](https://github.com/Ar1-s/dsh_dev/issues/36)（五项，step1/step2 已实证，待定版）。
+- 动态活跃定版：[#61](https://github.com/Ar1-s/dsh_dev/issues/61)（2026-12-08 两轮 grilling，10 条全部拍板；v0.10 已吸收，复核人 Ar1-s）。
 
 ### 17.2 研究笔记（分支 + commit，一句话结论见 handoff §6 索引）
 
@@ -541,6 +580,8 @@ provisioner 启动/重建实例前
 | #32 TLS/PWA | `research/tls-pwa-intranet-ip.md` | `80dd41e` |
 | #33 插件 fan-out | `research/plugin-policy-fanout.md` | `5f045d3` |
 | #34 rc.5 接缝 | `research/dsh-rc5-seams.md` | `f6a8a8d` |
+| #61 睡/醒信号 | `research/dsh-idle-wake-signals.md` | `9e49e76` |
+| #36 生命周期原型 | branch `prototype/per-user-runtime`（verify 20/20；`runtime/measurements71/` 71 曲线） | `56c3889` |
 
 ### 17.3 v1 基线
 
@@ -554,6 +595,6 @@ provisioner 启动/重建实例前
 
 ## 18. 定稿条件（草稿 → v1.0）
 
-1. #36 五项验证完成，数据回填 §7.4（并发/延迟阈值）、§8.1（隔离实证方法）、验收 G-1/C-6；任何验证失败触发对应章节修订（§5.4 有降级路径，其余无）。
-2. F3 三项 IT 答复回填 §12.1（源 IP 策略）、§13.1（并发上限终值）、§13.4（备份 RPO/RTO）。
-3. 维护者复核本稿并确认 §16 十条风险无异议；#28 关票，#27 按 §15 拆票。
+1. #36 五项验证完成，数据回填 §7.4（并发/延迟阈值）、§8.1（隔离实证方法）、验收 G-1/C-6——**v0.10 已回填 step1/step2 实测数据**；剩余 = 维护者定版、#36 关票、K_max/预算校准（§16 风险 11）；任何验证失败触发对应章节修订（§5.4 降级路径未触发）。
+2. F3 三项 IT 答复回填 §12.1（源 IP 策略）、§13.1（RAM 预算/K_max 与验收并发终值）、§13.4（备份 RPO/RTO）。
+3. 维护者复核本稿并确认 §16 十三条风险无异议；#28 关票，#27 按 §15 拆票。
