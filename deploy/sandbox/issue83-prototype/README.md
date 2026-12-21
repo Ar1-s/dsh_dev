@@ -26,3 +26,11 @@ pwsh -NoProfile -File ./deploy/sandbox/issue83-prototype/run.ps1
 - [配置探针](acp-plugin-config.mjs)在临时 ACP profile 装入镜像里的工艺插件 0.2.0，实际调用 dsh --dump-config 成功。激光插件配置行存在；默认 ACP 不带 office-kit 行，仍有通用文件和 shell 工具配置行，不能据此宣称工具白名单成立。配置行不等于运行时服务已注册或被调用。
 - 镜像实际包含 Office 提供者、LibreOffice Kit 及 WASM 包。[渲染探针](acp-office-smoke.mjs)在独立临时 ACP profile 手动挂载 Office 提供者，调用真实插件的渲染函数，将合成 XLSX 的 A1:B2 渲染到两个 PNG 槽位，并检查 PNG 文件签名；不涉及项目资料、模型或真实业务。脚本静态检查通过，执行前 Windows 可用 956952 KiB，低于本轮预检线 1100000 KiB，实际未启动这个渲染容器。
 - 复跑使用上述固定镜像，只读挂载对应脚本为 /probe.mjs；无网络、1 CPU、UID/GID 1000，配置检查限 384 MiB + 128 MiB swap、30 秒，渲染限 512 MiB + 128 MiB swap、50 秒。保持单容器串行，不更改宿主配置。
+
+### 512 MiB 实跑更新
+
+配置了 [宿主看门狗](run-office-guarded.ps1) 后实跑：低于或等于 384 MiB 可用物理内存、读数失效或 55 秒超时即结束本轮；容器自身另有超时与 512 MiB / 128 MiB swap 硬限。采样不是瞬时保证。仅操作本次新建且核对 ID 的容器，不修改系统分页、Docker 全局配置或 PowerShell 策略。
+
+1. 初版启动回调没有触发，内部 42 秒超时；无 OOM。改成检查插件激活即运行后，真实渲染调用明确报告缺可用字体，容器未触顶。
+2. 只读挂载本机 Arial 单文件后，检查插件已运行，但容器内存峰值 512 MiB、swap 峰值 128 MiB、OOM/OOM kill 各 1，Docker 确认 OOMKilled。Windows 可用采样最低 438108 KiB，未触发宿主急停。两个 PNG 均未验证。字体不入仓、不分发。
+3. 暂不提高限额。下一步可先评估将渲染移出 ACP 进程，错峰单独运行小型渲染任务，单表、低 DPI 验证；不得将其说成原默认 DPI、双表或业务链通过。

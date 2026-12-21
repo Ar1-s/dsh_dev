@@ -6,14 +6,15 @@ const plugins=p+'/node_modules/@local';
 mkdirSync(plugins+'/issue83-check',{recursive:true});
 symlinkSync('/opt/plugins/dsh-laser-report',plugins+'/dsh-laser-report','dir');
 writeFileSync(p+'/package.json',JSON.stringify({private:true,dsh:{profile:{bundles:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-acp-app','@local/dsh-laser-report']}}}));
-writeFileSync(p+'/cordis.patch.yml', '- insert:\n    - id: office-kit\n      name: "@deepseek-ai/dsh-office-kit"\n    - id: issue83-check\n      name: "@local/issue83-check"\n');
+writeFileSync(p+'/cordis.patch.yml', '- insert:\n    - id: office-kit\n      name: "@deepseek-ai/dsh-office-kit"\n      config:\n        fontDirectories: ["/issue83-fonts"]\n    - id: issue83-check\n      name: "@local/issue83-check"\n');
 writeFileSync(plugins+'/issue83-check/package.json',JSON.stringify({name:'@local/issue83-check',type:'module',main:'index.js'}));
 writeFileSync(plugins+'/issue83-check/index.js',`
 import { renderPowerTables } from '/opt/plugins/dsh-laser-report/lib/power.js';
 import { readFile } from 'node:fs/promises';
 export const inject = ['officeKit'];
 export function apply(ctx) {
-  ctx.on('ready', async () => {
+  console.error('ISSUE83_CHECK_ACTIVATED');
+  void (async () => {
     try {
       const one={outputPath:'/tmp/issue83-office/book.xlsx',sheet:'Sample',range:'A1:B2',rows:2};
       const out=await renderPowerTables(ctx,{tables:{full:one,process:one},outDir:'/tmp/issue83-office'});
@@ -22,7 +23,7 @@ export function apply(ctx) {
       }
       console.error('ISSUE83_RESULT '+JSON.stringify({ok:true,notes:out.notes}));
     } catch(e) { console.error('ISSUE83_RESULT '+JSON.stringify({ok:false,error:String(e)})); }
-  });
+  })();
 }
 `);
 execFileSync('python3',['-c',"from openpyxl import Workbook; w=Workbook(); s=w.active; s.title='Sample'; s.append(['synthetic', 'reading']); s.append(['A', 120]); w.save('/tmp/issue83-office/book.xlsx')"]);
