@@ -14,3 +14,9 @@ pwsh -NoProfile -File ./deploy/sandbox/issue83-prototype/run.ps1
 - 严格区分：会话 ID 恢复 ≠ 恢复有内容的业务上下文；协议握手 ≠ 工具白名单；镜像中有插件 ≠ 真实业务通过。
 
 下一阶段仍须用固定模板和不同 SN 的合成设备 A/B，真实跑首轮 A → 冷重启 → 不重传 A，追加 B → 下载核对 A/B 两条及 A 的来源；另测真实多插件启停和上游已决的访问矩阵。这个探针不是最终定版。
+
+## 2026-12-21 加内存与独立写表验证
+
+- 同一镜像离线 ACP 用 384 MiB 内存、512 MiB 内存+swap 总上限复跑，5 项通过；峰值 396091392 B，触顶次数、OOM、容器 swap 峰值均 0。Linux VM 有 2 GiB swap，并未被本轮使用；见 [换页资料](swap-notes.md)。
+- [独立写表探针](laser-build-smoke.py)使用同一镜像，禁网、1 CPU、192 MiB 内存、256 MiB 内存+swap 总上限、35 秒；只读挂脚本到 /probe.py，以 python3 /probe.py 运行。它生成最小合成模板（K 列宽 41.4）和 A/B PNG，直接调用镜像内真实 Python 写表器。两个独立 Python 进程依次输出 A、追加 B；重新打开两份 XLSX，A 原字段保留且 B 只新增一次，两张图片的 K3/K4 锚点正确。首次不含 K 列宽的极简模板触发 AttributeError，补上列宽后通过。
+- 这个写表夹具不加载 ACP 或插件编排，也不测真实模板、模型识图、功率公式/渲染、文件下载、带上下文续作或账号权限。镜像内无独立 soffice/libreoffice 命令；上层代码通过 officeKit，请以实际 profile 注入后实跑判定，不以缺命令判渲染失败。

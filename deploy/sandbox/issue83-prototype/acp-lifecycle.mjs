@@ -83,7 +83,8 @@ try {
     checks.push('fresh engine resumes both original session IDs');
   } finally { await second.stop(); }
 } catch (e) { error = String(e); process.exitCode = 1; }
-const cgroup = Object.fromEntries(['memory.peak', 'memory.max', 'memory.events'].flatMap(key => {
+const cgroup = Object.fromEntries(['memory.peak', 'memory.max', 'memory.events', 'memory.swap.max', 'memory.swap.current', 'memory.swap.peak', 'memory.swap.events'].flatMap(key => {
   try { return [[key, readFileSync('/sys/fs/cgroup/' + key, 'utf8').trim()]]; } catch { return []; }
 }));
-console.log(JSON.stringify({ checks, error, cgroup, evidence: 'lifecycle only; no prompts, accounts, plugins or business traffic' }, null, 2));
+const guest = readFileSync('/proc/meminfo', 'utf8').match(/^(MemAvailable|SwapTotal|SwapFree):.*$/gm);
+console.log(JSON.stringify({ checks, error, cgroup, guest, evidence: 'lifecycle only; no prompts, accounts, plugins or business traffic' }, null, 2));
