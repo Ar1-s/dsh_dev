@@ -20,3 +20,9 @@ pwsh -NoProfile -File ./deploy/sandbox/issue83-prototype/run.ps1
 - 同一镜像离线 ACP 用 384 MiB 内存、512 MiB 内存+swap 总上限复跑，5 项通过；峰值 396091392 B，触顶次数、OOM、容器 swap 峰值均 0。Linux VM 有 2 GiB swap，并未被本轮使用；见 [换页资料](swap-notes.md)。
 - [独立写表探针](laser-build-smoke.py)使用同一镜像，禁网、1 CPU、192 MiB 内存、256 MiB 内存+swap 总上限、35 秒；只读挂脚本到 /probe.py，以 python3 /probe.py 运行。它生成最小合成模板（K 列宽 41.4）和 A/B PNG，直接调用镜像内真实 Python 写表器。两个独立 Python 进程依次输出 A、追加 B；重新打开两份 XLSX，A 原字段保留且 B 只新增一次，两张图片的 K3/K4 锚点正确。首次不含 K 列宽的极简模板触发 AttributeError，补上列宽后通过。
 - 这个写表夹具不加载 ACP 或插件编排，也不测真实模板、模型识图、功率公式/渲染、文件下载、带上下文续作或账号权限。镜像内无独立 soffice/libreoffice 命令；上层代码通过 officeKit，请以实际 profile 注入后实跑判定，不以缺命令判渲染失败。
+
+## ACP 插件接线与渲染预检
+
+- [配置探针](acp-plugin-config.mjs)在临时 ACP profile 装入镜像里的工艺插件 0.2.0，实际调用 dsh --dump-config 成功。激光插件配置行存在；默认 ACP 不带 office-kit 行，仍有通用文件和 shell 工具配置行，不能据此宣称工具白名单成立。配置行不等于运行时服务已注册或被调用。
+- 镜像实际包含 Office 提供者、LibreOffice Kit 及 WASM 包。[渲染探针](acp-office-smoke.mjs)在独立临时 ACP profile 手动挂载 Office 提供者，调用真实插件的渲染函数，将合成 XLSX 的 A1:B2 渲染到两个 PNG 槽位，并检查 PNG 文件签名；不涉及项目资料、模型或真实业务。脚本静态检查通过，执行前 Windows 可用 956952 KiB，低于本轮预检线 1100000 KiB，实际未启动这个渲染容器。
+- 复跑使用上述固定镜像，只读挂载对应脚本为 /probe.mjs；无网络、1 CPU、UID/GID 1000，配置检查限 384 MiB + 128 MiB swap、30 秒，渲染限 512 MiB + 128 MiB swap、50 秒。保持单容器串行，不更改宿主配置。
